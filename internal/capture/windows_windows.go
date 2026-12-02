@@ -32,25 +32,13 @@ func listWindows() []WindowRect {
 	}
 	var out []WindowRect
 	cb := syscall.NewCallback(func(hwnd, _ uintptr) uintptr {
+		// Cheap local user32 filters run before any DWM LPC IPC calls.
 		if r, _, _ := isWindowVisible.Call(hwnd); r == 0 {
 			return 1
 		}
 		if r, _, _ := isIconicWin.Call(hwnd); r != 0 {
 			return 1
 		}
-		// Skip windows excluded from capture (e.g. our own overlays or excluded main window).
-		const wdaExcludeFromCapture = 0x11
-		var aff uint32
-		if r, _, _ := getWindowDisplayAff.Call(hwnd, uintptr(unsafe.Pointer(&aff))); r != 0 && aff == wdaExcludeFromCapture {
-			return 1
-		}
-		// Skip cloaked UWP/virtual-desktop/background windows.
-		const dwmwaCloaked = 14
-		var cloaked uint32
-		if hr, _, _ := dwmGetWindowAttribute.Call(hwnd, dwmwaCloaked, uintptr(unsafe.Pointer(&cloaked)), unsafe.Sizeof(cloaked)); hr == 0 && cloaked != 0 {
-			return 1
-		}
-		// Skip click-through or fully transparent layered windows.
 		const (
 			gwlExStyle  = ^uintptr(19) // -20
 			wsExTransp  = 0x00000020
@@ -68,6 +56,10 @@ func listWindows() []WindowRect {
 				return 1
 			}
 		}
+		var winRc winRect
+		if r, _, _ := getWindowRect.Call(hwnd, uintptr(unsafe.Pointer(&winRc))); r == 0 || winRc.Right-winRc.Left < 8 || winRc.Bottom-winRc.Top < 8 {
+			return 1
+		}
 		// Skip shell desktop backdrop classes.
 		var cls [64]uint16
 		if n, _, _ := getClassNameW.Call(hwnd, uintptr(unsafe.Pointer(&cls[0])), uintptr(len(cls))); n > 0 {
@@ -76,14 +68,22 @@ func listWindows() []WindowRect {
 				return 1
 			}
 		}
+		// Skip windows excluded from capture (e.g. our own overlays or excluded main window).
+		const wdaExcludeFromCapture = 0x11
+		var aff uint32
+		if r, _, _ := getWindowDisplayAff.Call(hwnd, uintptr(unsafe.Pointer(&aff))); r != 0 && aff == wdaExcludeFromCapture {
+			return 1
+		}
+		// Skip cloaked UWP/virtual-desktop/background windows.
+		const dwmwaCloaked = 14
+		var cloaked uint32
+		if hr, _, _ := dwmGetWindowAttribute.Call(hwnd, dwmwaCloaked, uintptr(unsafe.Pointer(&cloaked)), unsafe.Sizeof(cloaked)); hr == 0 && cloaked != 0 {
+			return 1
+		}
 		// Prefer DWMWA_EXTENDED_FRAME_BOUNDS (excludes invisible drop-shadow resize borders).
 		const dwmwaExtendedFrameBounds = 9
-		var rc winRect
-		if hr, _, _ := dwmGetWindowAttribute.Call(hwnd, dwmwaExtendedFrameBounds, uintptr(unsafe.Pointer(&rc)), unsafe.Sizeof(rc)); hr != 0 {
-			if r, _, _ := getWindowRect.Call(hwnd, uintptr(unsafe.Pointer(&rc))); r == 0 {
-				return 1
-			}
-		}
+		rc := winRc
+		dwmGetWindowAttribute.Call(hwnd, dwmwaExtendedFrameBounds, uintptr(unsafe.Pointer(&rc)), unsafe.Sizeof(rc))
 		rect := image.Rect(int(rc.Left), int(rc.Top), int(rc.Right), int(rc.Bottom))
 		if rect.Dx() < 8 || rect.Dy() < 8 {
 			return 1

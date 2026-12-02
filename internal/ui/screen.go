@@ -15,6 +15,7 @@ type OverlayOptions struct {
 	Activate     bool            // takes the keyboard
 	ClickThrough bool            // the mouse goes through to the windows below
 	Excluded     bool            // left out of screen recordings and screenshots
+	Opaque       bool            // 100% opaque surface (lets Windows skip WS_EX_LAYERED / DWM alpha compositing)
 }
 
 // Overlay is a borderless window over the screen whose pixels may be partly transparent.
@@ -93,11 +94,33 @@ func (a *App) beginSurfaceWith(s *surface, in Input) (Input, bool) {
 	return in, moved || in.acted() || !s.shown
 }
 
+// multiRectOverlay is optionally implemented by overlays that can upload several disjoint dirty rectangles
+// without merging them into one large bounding box.
+type multiRectOverlay interface {
+	PresentRects(img *image.RGBA, rects []image.Rectangle) error
+}
+
 // endSurface shows what was drawn within dirty (everything when it is empty).
 func (s *surface) end(dirty image.Rectangle) {
 	s.u.end()
 	s.o.SetCursor(s.u.cursor)
 	s.o.Present(s.c.Img, dirty)
+	s.shown = true
+}
+
+// endRects shows what was drawn within rects (everything when empty), using multi-rect presentation when available.
+func (s *surface) endRects(rects []image.Rectangle) {
+	s.u.end()
+	s.o.SetCursor(s.u.cursor)
+	if mr, ok := s.o.(multiRectOverlay); ok {
+		mr.PresentRects(s.c.Img, rects)
+	} else {
+		var dirty image.Rectangle
+		for _, r := range rects {
+			dirty = dirty.Union(r)
+		}
+		s.o.Present(s.c.Img, dirty)
+	}
 	s.shown = true
 }
 
@@ -118,12 +141,28 @@ type screenState struct {
 	draw   *screenDraw
 	bar    *recordBar
 	ask    *surface    // the question before deleting the recording, when asked from the bar
-	frame  *surface    // the outline of the region being recorded
+	frame  [4]*surface // thin border strips outlining the recorded region without covering its interior
 	notice *shotNotice // the line saying a screenshot was taken
 	barPos image.Point // where the user dragged the recording bar, relative to its display; zero is the default place
 	flow   barFlow     // the options bar being laid out in rows
 
 	askDrawn time.Time
+}
+
+func (sc *screenState) hasRegionFrame() bool {
+	for _, s := range sc.frame {
+		if s != nil {
+			return true
+		}
+	}
+	return false
+}
+
+func (sc *screenState) closeRegionFrame() {
+	for i, s := range sc.frame {
+		s.close()
+		sc.frame[i] = nil
+	}
 }
 
 // screenTick looks after the windows over the screen, every frame and while the main window is minimized.
@@ -132,9 +171,8 @@ func (a *App) screenTick() {
 	if sc.pick != nil {
 		a.pickTick(sc.pick)
 	}
-	if sc.frame != nil && a.rec.rec == nil && !a.rec.starting {
-		sc.frame.close()
-		sc.frame = nil
+	if sc.hasRegionFrame() && a.rec.rec == nil && !a.rec.starting {
+		sc.closeRegionFrame()
 	}
 	if sc.draw != nil {
 		a.drawTick(sc.draw)
@@ -178,7 +216,7 @@ func (a *App) closeScreen() {
 	}
 	sc.ask.close()
 	a.closeScreenDraw()
-	sc.frame.close()
+	sc.closeRegionFrame()
 	a.closeShotNotice()
 	*sc = screenState{}
 }
@@ -193,6 +231,17 @@ type recordBar struct {
 	dragFrom image.Point // the pointer on the desktop where a drag of the bar began
 	barFrom  image.Point
 	drawnAt  time.Time
+	lastLook recordBarLook
+}
+
+type recordBarLook struct {
+	sec        int
+	dotDim     bool
+	paused     bool
+	stopping   bool
+	discarding bool
+	sysPx      int
+	micPx      int
 }
 
 // The recording bar's measures, in logical pixels.
@@ -249,14 +298,42 @@ func (a *App) recordBarTick(tb *recordBar) {
 		return
 	}
 	st := r.rec.Status()
-	// Refresh faster while actively recording so audio level meters and the recording indicator stay responsive.
+	o := r.rec.Options()
+	hasAudio := o.SystemAudio || o.Microphone
+	// Refresh faster while actively recording with audio so level meters stay responsive; skip UpdateLayeredWindow
+	// completely when nothing visible on the bar changed.
 	cadence := 500 * time.Millisecond
-	if !st.Paused && !r.stopping {
+	if !st.Paused && !r.stopping && hasAudio {
 		cadence = 150 * time.Millisecond
 	}
 	if !changed && time.Since(tb.drawnAt) < cadence {
 		return
 	}
+	dotDim := !st.Paused && !r.stopping && time.Now().UnixMilli()/500%2 == 0
+	mw := u.px(barMeters - 6)
+	sysPx, micPx := 0, 0
+	if !r.stopping {
+		if o.SystemAudio {
+			sysPx = int(max(mw*min(st.System, 1), 0) + 0.5)
+		}
+		if o.Microphone {
+			micPx = int(max(mw*min(st.Mic, 1), 0) + 0.5)
+		}
+	}
+	look := recordBarLook{
+		sec:        int(st.Elapsed.Seconds()),
+		dotDim:     dotDim,
+		paused:     st.Paused,
+		stopping:   r.stopping,
+		discarding: r.discarding,
+		sysPx:      sysPx,
+		micPx:      micPx,
+	}
+	if !changed && tb.s.shown && look == tb.lastLook {
+		tb.drawnAt = time.Now()
+		return
+	}
+	tb.lastLook = look
 	tb.drawnAt = time.Now()
 	c := tb.s.c
 	c.ClearTo(color.RGBA{})
@@ -291,7 +368,7 @@ func (a *App) recordBarTick(tb *recordBar) {
 	switch {
 	case st.Paused || r.stopping:
 		dot = colDim
-	case time.Now().UnixMilli()/500%2 == 0:
+	case dotDim:
 		dot = gfx.Mix(colDanger, colPanel, 0.45)
 	}
 	c.Circle(x+u.px(8), y+h/2, u.px(5), dot)
@@ -395,24 +472,34 @@ func drawGrip(u *ctx, grip gfx.Rect) {
 
 // ---- The outline of a recorded region
 
-// showRegionFrame outlines the region being recorded, left out of the recording and letting the mouse through.
+// showRegionFrame outlines the region being recorded using four thin border-strip overlays outside the recorded
+// interior, left out of the recording and letting the mouse through. Keeping the recorded interior uncovered avoids
+// forcing DWM to break hardware flip / double-composite the full display while recording 3D windows.
 func (a *App) showRegionFrame(d capture.Display, region image.Rectangle) {
 	sc := &a.over
-	sc.frame.close()
-	sc.frame = nil
+	sc.closeRegionFrame()
 	if region.Empty() {
 		return
 	}
-	s, err := a.openSurface(OverlayOptions{Bounds: displayBounds(d), ClickThrough: true, Excluded: true})
-	if err != nil {
-		return
+	screen := displayBounds(d)
+	r := region.Add(image.Pt(d.X, d.Y))
+	const w = 3
+	edges := [4]image.Rectangle{
+		image.Rect(r.Min.X-w, r.Min.Y-w, r.Max.X+w, r.Min.Y).Intersect(screen),
+		image.Rect(r.Min.X-w, r.Max.Y, r.Max.X+w, r.Max.Y+w).Intersect(screen),
+		image.Rect(r.Min.X-w, r.Min.Y, r.Min.X, r.Max.Y).Intersect(screen),
+		image.Rect(r.Max.X, r.Min.Y, r.Max.X+w, r.Max.Y).Intersect(screen),
 	}
-	box := gfx.Rect{X: float32(region.Min.X), Y: float32(region.Min.Y), W: float32(region.Dx()), H: float32(region.Dy())}
-	w := float32(3)
-	for _, e := range []gfx.Rect{{X: box.X - w, Y: box.Y - w, W: box.W + 2*w, H: w}, {X: box.X - w, Y: box.Bottom(), W: box.W + 2*w, H: w},
-		{X: box.X - w, Y: box.Y, W: w, H: box.H}, {X: box.Right(), Y: box.Y, W: w, H: box.H}} {
-		s.c.Fill(e, colDanger)
+	for i, edge := range edges {
+		if edge.Empty() {
+			continue
+		}
+		s, err := a.openSurface(OverlayOptions{Bounds: edge, ClickThrough: true, Excluded: true})
+		if err != nil {
+			continue
+		}
+		s.c.Fill(gfx.Rect{W: float32(edge.Dx()), H: float32(edge.Dy())}, colDanger)
+		s.o.Present(s.c.Img, image.Rectangle{})
+		sc.frame[i] = s
 	}
-	s.o.Present(s.c.Img, image.Rectangle{})
-	sc.frame = s
 }

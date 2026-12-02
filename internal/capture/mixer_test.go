@@ -95,8 +95,8 @@ func TestRecordArgs(t *testing.T) {
 	for _, want := range []string{
 		"-init_hw_device d3d11va=grab:1 -filter_hw_device grab",
 		"-f f32le -ar 48000 -ac 2 -i tcp://127.0.0.1:9",
-		"ddagrab=output_idx=2:framerate=60:draw_mouse=1,settb=1/1000000,setpts='PTS-STARTPTS+if(eq(N,0),st(0,RTCTIME-123),ld(0))'[v]",
-		"-map [v] -map 0:a -c:a flac", "-c:v h264_nvenc", "-g 120", "-f matroska out.mkv",
+		"ddagrab=output_idx=2:framerate=120:draw_mouse=1,settb=1/1000000,setpts='PTS-STARTPTS+if(eq(N,0),st(0,RTCTIME-123),ld(0))',fps=fps=60:round=near[v]",
+		"-map [v] -map 0:a -c:a flac", "-c:v h264_nvenc", "-tune ll", "-bf 0", "-rc-lookahead 0", "-g 120", "-f matroska out.mkv",
 	} {
 		if !strings.Contains(hw, want) {
 			t.Errorf("hardware command lacks %q:\n%s", want, hw)
@@ -107,8 +107,8 @@ func TestRecordArgs(t *testing.T) {
 	}
 	sw := strings.Join(recordArgs(Options{Display: d, FPS: 60, Encoder: Encoder{Codec: "libx264"}}, 0, "", "out.mkv"), " ")
 	for _, want := range []string{
-		"ddagrab=output_idx=2:framerate=30:draw_mouse=0,", "hwdownload,format=bgra,scale=w=1920:h=1080",
-		"format=yuv420p[v]", "-c:v libx264", "-g 60",
+		"ddagrab=output_idx=2:framerate=60:draw_mouse=0,", "fps=fps=30:round=near,hwdownload,format=bgra,scale=w=1920:h=1080",
+		"format=yuv420p[v]", "-c:v libx264", "-tune zerolatency", "-g 60",
 	} {
 		if !strings.Contains(sw, want) {
 			t.Errorf("software command lacks %q:\n%s", want, sw)

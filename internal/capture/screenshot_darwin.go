@@ -115,3 +115,8 @@ func grabDisplays(_ context.Context, displays []Display, cursor, flush bool) ([]
 		return nil, fmt.Errorf("screenshot: %s", C.GoString(&errBuf[0]))
 	}
 }
+
+func grabDisplaysWithDim(ctx context.Context, displays []Display, cursor, flush bool) ([]*image.RGBA, []*image.RGBA, error) {
+	imgs, err := grabDisplays(ctx, displays, cursor, flush)
+	return imgs, nil, err
+}

@@ -125,10 +125,17 @@ func (o Options) fps() int {
 	return o.FPS
 }
 
+// grabFPS is the Desktop Duplication polling rate: polling faster than the output frame rate keeps
+// ddagrab's AcquireNextFrame timeout short enough that Windows' timer granularity never stalls capture
+// below the target rate, while the downstream fps filter drops surplus frames zero-copy before encoding.
+func grabFPS(fps int) int {
+	return min(max(fps*2, fps), 120)
+}
+
 // videoArgs are the ffmpeg arguments that set up the graphics card for ddagrab, and the filter graph that grabs the
 // picture. t0 is the wall-clock time, in microseconds, of the recording's first audio frame: the first video frame is
-// stamped with how long after t0 it was grabbed (ffmpeg's RTCTIME reads the same clock), and later frames keep
-// ddagrab's own precise spacing.
+// stamped with how long after t0 it was grabbed (ffmpeg's RTCTIME reads the same clock), and the fps filter places
+// each hardware frame onto a clean constant-frame-rate grid without copying it off the graphics card.
 func videoArgs(o Options, t0 int64) (pre []string, graph string) {
 	d, e, fps := o.Display, o.Encoder, o.fps()
 	cursor := "0"
@@ -137,8 +144,9 @@ func videoArgs(o Options, t0 int64) (pre []string, graph string) {
 	}
 	pre = []string{"-init_hw_device", fmt.Sprintf("d3d11va=grab:%d", d.Adapter), "-filter_hw_device", "grab"}
 	chain := []string{
-		fmt.Sprintf("ddagrab=output_idx=%d:framerate=%d:draw_mouse=%s%s", d.Output, fps, cursor, crop(d, o.Region)),
+		fmt.Sprintf("ddagrab=output_idx=%d:framerate=%d:draw_mouse=%s%s", d.Output, grabFPS(fps), cursor, crop(d, o.Region)),
 		fmt.Sprintf("settb=1/1000000,setpts='PTS-STARTPTS+if(eq(N,0),st(0,RTCTIME-%d),ld(0))'", t0),
+		fmt.Sprintf("fps=fps=%d:round=near", fps),
 	}
 	// Hardware encoders take the frames on the graphics card as they are; the processor's needs them in memory.
 	if !e.Hardware() {
@@ -151,20 +159,21 @@ func videoArgs(o Options, t0 int64) (pre []string, graph string) {
 	return pre, strings.Join(chain, ",") + "[v]"
 }
 
-// encodeArgs choose quality-based rate control: a still screen costs almost nothing and motion gets what it needs.
+// encodeArgs choose low-latency, quality-based rate control with B-frames disabled so real-time capture
+// never stalls the graphics card's surface pool or reorders timestamps across segments.
 func encodeArgs(e Encoder, fps int) []string {
 	gop := strconv.Itoa(fps * 2) // a keyframe every two seconds keeps seeking in the editor quick
 	switch e.Codec {
 	case "h264_nvenc":
-		return []string{"-c:v", "h264_nvenc", "-preset", "p4", "-tune", "hq", "-rc", "vbr", "-cq", "23", "-b:v", "0", "-profile:v", "high", "-g", gop}
+		return []string{"-c:v", "h264_nvenc", "-preset", "p3", "-tune", "ll", "-multipass", "disabled", "-rc", "vbr", "-cq", "23", "-b:v", "0", "-profile:v", "high", "-bf", "0", "-rc-lookahead", "0", "-g", gop}
 	case "h264_amf":
-		return []string{"-c:v", "h264_amf", "-usage", "transcoding", "-quality", "balanced", "-rc", "cqp", "-qp_i", "22", "-qp_p", "24", "-qp_b", "26", "-g", gop}
+		return []string{"-c:v", "h264_amf", "-usage", "lowlatency", "-quality", "balanced", "-rc", "cqp", "-qp_i", "22", "-qp_p", "24", "-bf", "0", "-frame_skipping", "0", "-g", gop}
 	case "h264_mf":
-		return []string{"-c:v", "h264_mf", "-hw_encoding", "1", "-rate_control", "quality", "-quality", "70", "-g", gop}
+		return []string{"-c:v", "h264_mf", "-hw_encoding", "1", "-rate_control", "quality", "-quality", "70", "-scenario", "display_remoting", "-g", gop}
 	case "h264_videotoolbox":
 		return []string{"-c:v", "h264_videotoolbox", "-q:v", "65", "-profile:v", "high", "-realtime", "1", "-g", gop}
 	default:
-		return []string{"-c:v", "libx264", "-preset", "superfast", "-crf", "23", "-g", gop}
+		return []string{"-c:v", "libx264", "-preset", "superfast", "-tune", "zerolatency", "-crf", "23", "-g", gop}
 	}
 }
 

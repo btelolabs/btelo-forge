@@ -305,6 +305,7 @@ type fakeOverlay struct {
 	down         bool
 	shown        *image.RGBA
 	lastDirty    image.Rectangle
+	lastRects    []image.Rectangle
 	presents     int
 	clickThrough bool
 	keyboard     bool
@@ -333,7 +334,23 @@ func (o *fakeOverlay) Present(img *image.RGBA, dirty image.Rectangle) error {
 	}
 	copy(o.shown.Pix, img.Pix)
 	o.lastDirty = dirty
+	if dirty.Empty() {
+		o.lastRects = []image.Rectangle{img.Rect}
+	} else {
+		o.lastRects = []image.Rectangle{dirty}
+	}
 	o.presents++
+	return nil
+}
+func (o *fakeOverlay) PresentRects(img *image.RGBA, rects []image.Rectangle) error {
+	var union image.Rectangle
+	for _, r := range rects {
+		union = union.Union(r)
+	}
+	if err := o.Present(img, union); err != nil {
+		return err
+	}
+	o.lastRects = append([]image.Rectangle(nil), rects...)
 	return nil
 }
 func (o *fakeOverlay) SetClickThrough(on bool) { o.clickThrough = on }

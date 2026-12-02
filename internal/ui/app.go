@@ -123,6 +123,7 @@ type App struct {
 	layersScroll    float32
 	thumbs          map[int]*layerThumb // by layer id
 	over            screenState         // the windows over the screen
+	mainDirty       bool                // set by overlay ticks/jobs when the main window needs a redraw
 	panelContent    [5]float32          // height of each panel's content at the last frame
 	screen          gfx.Rect
 	services        *services
@@ -231,6 +232,7 @@ func (a *App) Frame(in Input, c *gfx.Canvas, scale float32) (next time.Duration)
 		}
 	}()
 	a.drainJobs()
+	a.mainDirty = false
 	a.syncTheme()
 	a.openFromSystem(in.Opened)
 	a.recordTick(in)
@@ -438,8 +440,17 @@ func (a *App) nextFrame(tip time.Duration, acted bool) time.Duration {
 	}
 	// Progress and clocks that change without telling: an export's progress, a recording's time, toasts running
 	// out. Work that posts its result (opening a video, checking the screen recorder) wakes the window itself.
-	if a.export != nil || len(a.toasts) > 0 || a.recording() || a.streaming() || a.cameraSettling() || a.over.bar != nil || a.over.notice != nil || a.fileWork() || a.thumbsBusy() {
+	if a.export != nil || len(a.toasts) > 0 || a.streaming() || a.cameraSettling() || a.fileWork() || a.thumbsBusy() {
 		sooner(time.Second / 10)
+	}
+	if a.recording() || a.over.bar != nil || a.over.notice != nil {
+		if a.u.inactive {
+			// When another app is in front, the main window's recording pill only needs a coarse cadence;
+			// the floating recording bar refreshes on its own via OverlayTickOnly.
+			sooner(500 * time.Millisecond)
+		} else {
+			sooner(time.Second / 10)
+		}
 	}
 	if sd := a.over.draw; sd != nil {
 		sooner(sd.wait) // a hint on the drawing's panel
@@ -450,11 +461,40 @@ func (a *App) nextFrame(tip time.Duration, acted bool) time.Duration {
 	return next
 }
 
+// OverlayTickOnly handles overlay-only ticks without redrawing the main window whenever a full-screen region
+// picker covers the screen, or when only an overlay is active and the main window itself has no input, pending
+// jobs, or active video playback due. It returns skipped=true when the caller may skip Frame and Present for
+// the main window.
+func (a *App) OverlayTickOnly(in *Input, mainIdle bool) (skipped bool, next time.Duration) {
+	if a.over.pick != nil {
+		t := a.Tick(*in)
+		in.Hotkeys = nil
+		if a.over.pick != nil {
+			return true, t
+		}
+		return false, 0
+	}
+	hasOverlay := a.over.draw != nil || a.over.bar != nil || a.over.notice != nil || a.over.ask != nil
+	if !hasOverlay || !mainIdle || in.acted() || len(a.jobs) > 0 || a.mainDirty {
+		return false, 0
+	}
+	if a.player.Playing() || (a.movie != nil && a.movie.playing()) || (a.previewPlayer != nil && a.previewPlayer.Playing()) {
+		return false, 0
+	}
+	t := a.Tick(*in)
+	in.Hotkeys = nil
+	if len(a.jobs) > 0 || a.mainDirty || a.over.pick != nil {
+		return false, 0
+	}
+	return true, t
+}
+
 // drainJobs runs the work other goroutines posted for the UI goroutine.
 func (a *App) drainJobs() {
 	for {
 		select {
 		case fn := <-a.jobs:
+			a.mainDirty = true
 			fn()
 		default:
 			return

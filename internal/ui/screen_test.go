@@ -767,20 +767,37 @@ func TestRecordingARegionWithTheToolbar(t *testing.T) {
 		t.Errorf("recording region %v of %s", o.Region, o.Display.Key())
 	}
 	x.frame(Input{})
-	var frame, bar *fakeOverlay
+	var frames []*fakeOverlay
+	var bar *fakeOverlay
 	for _, o := range h.open() {
 		switch {
 		case o.opts.ClickThrough:
-			frame = o
+			frames = append(frames, o)
 		case o.opts.Excluded:
 			bar = o
 		}
 	}
-	if frame == nil || !frame.opts.Excluded || bar == nil {
-		t.Fatalf("frame %+v, toolbar %+v", frame, bar)
+	if len(frames) != 4 || bar == nil {
+		t.Fatalf("frames %d, toolbar %+v", len(frames), bar)
 	}
-	if c := frame.shown.RGBAAt(199, 300); c.A != 255 {
-		t.Errorf("the region's outline is %v", c)
+	interior := image.Rect(d.X+200, d.Y+100, d.X+841, d.Y+461)
+	borderHit := false
+	for _, f := range frames {
+		if !f.opts.Excluded {
+			t.Errorf("region outline strip %+v is not excluded", f.bounds)
+		}
+		if !f.bounds.Intersect(interior).Empty() {
+			t.Errorf("region outline strip %v overlaps recorded interior %v", f.bounds, interior)
+		}
+		pt := image.Pt(d.X+199, d.Y+300)
+		if pt.In(f.bounds) {
+			if c := f.shown.RGBAAt(pt.X-f.bounds.Min.X, pt.Y-f.bounds.Min.Y); c.A == 255 {
+				borderHit = true
+			}
+		}
+	}
+	if !borderHit {
+		t.Errorf("no region outline strip drew at left edge (199,300)")
 	}
 	time.Sleep(1500 * time.Millisecond)
 	x.frame(Input{})
@@ -795,8 +812,13 @@ func TestRecordingARegionWithTheToolbar(t *testing.T) {
 	x.pump(time.Minute, func() bool { return len(saved) > 0 && a.opening == "" })
 	path := <-saved
 	x.frame(Input{})
-	if !frame.closed || !bar.closed {
-		t.Errorf("after stopping: outline closed %v, toolbar closed %v", frame.closed, bar.closed)
+	for _, f := range frames {
+		if !f.closed {
+			t.Errorf("after stopping: outline strip %v stayed open", f.bounds)
+		}
+	}
+	if !bar.closed {
+		t.Errorf("after stopping: toolbar stayed open")
 	}
 	cmd, _ := media.Command(t.Context(), "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=p=0", path)
 	size, _ := cmd.Output()
@@ -908,5 +930,34 @@ func TestTheScreenshotNoticeCopiesWhatTheHotkeyDidNot(t *testing.T) {
 	x.frame(Input{})
 	if a.over.notice != nil || !n.s.o.(*fakeOverlay).closed {
 		t.Error("the notice stayed after its time")
+	}
+}
+
+func TestRegionFrameLeavesInteriorUncovered(t *testing.T) {
+	x := newHarness(t)
+	x.h.overlaysOn = true
+	a, h := x.a, x.h
+	d := capture.Display{Device: `\\.\DISPLAY1`, X: 100, Y: 50, Width: 1920, Height: 1080, Primary: true}
+	region := image.Rect(200, 120, 840, 480)
+	a.showRegionFrame(d, region)
+	open := h.open()
+	if len(open) != 4 {
+		t.Fatalf("got %d region outline overlays, want 4", len(open))
+	}
+	interior := region.Add(image.Pt(d.X, d.Y))
+	for _, o := range open {
+		if !o.opts.ClickThrough || !o.opts.Excluded {
+			t.Errorf("strip %v opts = %+v, want ClickThrough & Excluded", o.bounds, o.opts)
+		}
+		if !o.bounds.Intersect(interior).Empty() {
+			t.Errorf("strip %v overlaps recorded interior %v", o.bounds, interior)
+		}
+		if o.bounds.Dx() != 3 && o.bounds.Dy() != 3 {
+			t.Errorf("strip %v is not a 3px border", o.bounds)
+		}
+	}
+	a.over.closeRegionFrame()
+	if len(h.open()) != 0 {
+		t.Errorf("%d strips stayed open after closeRegionFrame", len(h.open()))
 	}
 }

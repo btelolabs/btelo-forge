@@ -122,7 +122,7 @@ func alert(text string) {
 
 // OpenOverlay opens a window over the screen: the region picker, the drawing on the screen or the floating toolbar.
 func (h winWindow) OpenOverlay(o ui.OverlayOptions) (ui.Overlay, error) {
-	w, err := win.OpenOverlay(win.OverlayOptions{Bounds: o.Bounds, Activate: o.Activate, ClickThrough: o.ClickThrough, Excluded: o.Excluded})
+	w, err := win.OpenOverlay(win.OverlayOptions{Bounds: o.Bounds, Activate: o.Activate, ClickThrough: o.ClickThrough, Excluded: o.Excluded, Opaque: o.Opaque})
 	if err != nil {
 		return nil, err
 	}
@@ -149,6 +149,9 @@ func (o winOverlay) TextInput(on bool, x, y, height float32) {
 }
 func (o winOverlay) Present(img *image.RGBA, dirty image.Rectangle) error {
 	return o.w.PresentLayered(img.Pix, img.Rect.Dx(), img.Rect.Dy(), dirty)
+}
+func (o winOverlay) PresentRects(img *image.RGBA, rects []image.Rectangle) error {
+	return o.w.PresentLayeredRects(img.Pix, img.Rect.Dx(), img.Rect.Dy(), rects)
 }
 
 func (o winOverlay) Input() ui.Input {

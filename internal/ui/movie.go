@@ -51,11 +51,22 @@ type movieDoc struct {
 	stillBusy  bool
 	scaler     gfx.Scaler
 
-	osd      string // what a key or the wheel just changed, over the picture for a moment
-	osdUntil time.Time
-	moved    time.Time // the pointer last moved over the tab, which shows the bar in a full window
-	mouse    [2]float32
+	osd         string // what a key or the wheel just changed, over the picture for a moment
+	osdUntil    time.Time
+	copied      int // which copy button shows a checkmark until copiedUntil
+	copiedUntil time.Time
+	moved       time.Time // the pointer last moved over the tab, which shows the bar in a full window
+	mouse       [2]float32
 }
+
+const (
+	movieCopiedNone = iota
+	movieCopiedFile
+	movieCopiedPath
+)
+
+// movieCopiedDuration is how long a copy button keeps its checkmark after copying.
+const movieCopiedDuration = 1500 * time.Millisecond
 
 // movieSpeeds are the speeds offered, each one tempo filter apart from none.
 var movieSpeeds = []float64{0.5, 0.75, 1, 1.25, 1.5, 1.75, 2}
@@ -384,6 +395,39 @@ func (a *App) editMovie() {
 	a.requestFrame()
 }
 
+// copyMovieFile puts the video file on the clipboard so pasting in Explorer, a chat, a mail or the resource manager
+// copies the file itself.
+func (a *App) copyMovieFile(m *movieDoc) {
+	if m == nil || m.path == "" {
+		return
+	}
+	ops, err := a.fileOps()
+	if err != nil {
+		a.toast(a.u.tf("Copying failed: %v", err), true)
+		return
+	}
+	if err := ops.SetClipboardFiles([]string{m.path}); err != nil {
+		a.toast(a.u.tf("Copying failed: %v", err), true)
+		return
+	}
+	a.fm.clip = fileClip{paths: []string{m.path}}
+	m.copied, m.copiedUntil = movieCopiedFile, time.Now().Add(movieCopiedDuration)
+	a.toastOnly("movie/copy", a.u.tf("Copied %s", filepath.Base(m.path)))
+}
+
+// copyMoviePath puts the video's file path on the clipboard.
+func (a *App) copyMoviePath(m *movieDoc) {
+	if m == nil || m.path == "" {
+		return
+	}
+	if err := a.host.SetClipboard(m.path); err != nil {
+		a.toast(a.u.tf("Copying failed: %v", err), true)
+		return
+	}
+	m.copied, m.copiedUntil = movieCopiedPath, time.Now().Add(movieCopiedDuration)
+	a.toastOnly("movie/copy", a.u.tf("Copied %s", m.path))
+}
+
 // closeMovie lets go of a player tab that closes.
 func (a *App) closeMovie(d *doc) {
 	a.leaveMovie(d)
@@ -417,6 +461,9 @@ func (a *App) movieWait() time.Duration {
 	}
 	if m.osd != "" {
 		sooner(max(time.Until(m.osdUntil), redrawNow))
+	}
+	if m.copied != movieCopiedNone {
+		sooner(max(time.Until(m.copiedUntil), redrawNow))
 	}
 	if !m.sized.Eq(m.playSize) && m.playing() {
 		sooner(max(time.Until(m.sizedAt.Add(movieResize)), redrawNow))
@@ -673,7 +720,11 @@ func (a *App) drawMovieBar(m *movieDoc, r gfx.Rect) {
 	fd := u.face(12.5)
 	u.c.Text(fd, x, row.Y+(row.H-fd.Height())/2+u.px(1), "/ "+playClock(length), colDim)
 
-	// From the right: the window, Edit, the volume, the speed.
+	// From the right: the window, Edit, Copy path, Copy video, the volume, the speed.
+	if m.copied != movieCopiedNone && time.Now().After(m.copiedUntil) {
+		m.copied = movieCopiedNone
+	}
+	clockRight := x + fd.Measure("/ "+playClock(length)) + u.px(16)
 	right := row.Right()
 	fullGlyph, fullHint := icFullscreen, u.tf("Fill the window (%s)", a.commandKey("player.full"))
 	if m.full {
@@ -693,6 +744,47 @@ func (a *App) drawMovieBar(m *movieDoc, r gfx.Rect) {
 	u.hint("movie/edit", u.tf("Edit this video in the video editor, from this picture (%s)", a.commandKey("player.edit")), rectAt(right, y, ew, bh))
 
 	volW := u.px(96)
+	pathText, fileText := u.t("Copy path"), u.t("Copy video")
+	pathW, fileW := u.buttonWidth(icLink, pathText), u.buttonWidth(icCopy, fileText)
+	compactCopy := right-(pathW+u.px(8)+fileW+u.px(8)+volW+u.px(14)+u.px(34)) < clockRight
+	pathGlyph := icLink
+	if m.copied == movieCopiedPath {
+		pathGlyph = icCheck
+	}
+	pathHint := u.tf("Copy the video's path (%s)", a.commandKey("player.copy-path"))
+	if compactCopy {
+		right -= u.px(34) + u.px(6)
+		if u.iconButton("movie/copy-path", rectAt(right, y, u.px(34), bh), pathGlyph, pathHint, m.copied == movieCopiedPath, m.path != "") {
+			a.copyMoviePath(m)
+		}
+	} else {
+		right -= pathW + u.px(8)
+		pr := rectAt(right, y, pathW, bh)
+		if u.button("movie/copy-path", pr, pathGlyph, pathText, plain, m.path != "") {
+			a.copyMoviePath(m)
+		}
+		u.hint("movie/copy-path", pathHint, pr)
+	}
+	_, canCopyFile := a.host.(fileOps)
+	fileGlyph := icCopy
+	if m.copied == movieCopiedFile {
+		fileGlyph = icCheck
+	}
+	fileHint := u.tf("Copy the video file (%s)", a.commandKey("player.copy"))
+	if compactCopy {
+		right -= u.px(34) + u.px(4)
+		if u.iconButton("movie/copy", rectAt(right, y, u.px(34), bh), fileGlyph, fileHint, m.copied == movieCopiedFile, m.path != "" && canCopyFile) {
+			a.copyMovieFile(m)
+		}
+	} else {
+		right -= fileW + u.px(8)
+		fr := rectAt(right, y, fileW, bh)
+		if u.button("movie/copy", fr, fileGlyph, fileText, plain, m.path != "" && canCopyFile) {
+			a.copyMovieFile(m)
+		}
+		u.hint("movie/copy", fileHint, fr)
+	}
+
 	right -= volW + u.px(14)
 	vol := a.volume()
 	sr := rectAt(right, y, volW, bh)
@@ -724,7 +816,7 @@ func (a *App) drawMovieBar(m *movieDoc, r gfx.Rect) {
 	sw := max(u.face(12.5).Measure(speed)+u.px(24), u.px(54))
 	right -= sw + u.px(10)
 	spr := rectAt(right, y+u.px(4), sw, bh-u.px(8))
-	if right > x+fd.Measure("/ "+playClock(length))+u.px(16) {
+	if right > clockRight {
 		hot := ready && u.hover("movie/speed", spr)
 		bg := colSurface
 		if hot || a.menuOpen("movie/speed") {
@@ -765,6 +857,13 @@ func (a *App) movieCommands() []appCommand {
 			}
 		}, player: true}
 	}
+	pf := func(id, label string, run func(m *movieDoc), ks ...*Key) appCommand {
+		return appCommand{shortcut: shortcut{id: "player." + id, domain: domainPlayer, label: label, defaults: keys(ks...)}, run: func() {
+			if mv := m(); mv != nil && mv.path != "" {
+				run(mv)
+			}
+		}, player: true}
+	}
 	seek := func(by float64) func(*movieDoc) {
 		return func(mv *movieDoc) {
 			a.seekMovie(mv, mv.position()+by)
@@ -788,5 +887,7 @@ func (a *App) movieCommands() []appCommand {
 		p("mute", u.t("Mute or unmute"), func(*movieDoc) { a.toggleMute() }, key('M', "")),
 		p("full", u.t("Fill the window with the video, or show the tabs again"), func(mv *movieDoc) { a.setMovieFull(mv, !mv.full) }, key('F', "")),
 		p("edit", u.t("Edit the video in the video editor"), func(*movieDoc) { a.editMovie() }, key('E', "")),
+		pf("copy", u.t("Copy the video file"), a.copyMovieFile, key('C', "c")),
+		pf("copy-path", u.t("Copy the video's path"), a.copyMoviePath, key('C', "cs")),
 	}
 }

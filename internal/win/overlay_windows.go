@@ -16,6 +16,9 @@ var (
 	selectObject          = gdi32.NewProc("SelectObject")
 	deleteObject          = gdi32.NewProc("DeleteObject")
 	deleteDC              = gdi32.NewProc("DeleteDC")
+	bitBlt                = gdi32.NewProc("BitBlt")
+	beginPaint            = user32.NewProc("BeginPaint")
+	endPaint              = user32.NewProc("EndPaint")
 	updateLayeredIndirect = user32.NewProc("UpdateLayeredWindowIndirect")
 	getWindowLong         = user32.NewProc("GetWindowLongPtrW")
 	setWindowLong         = user32.NewProc("SetWindowLongPtrW")
@@ -97,9 +100,10 @@ const Cross Cursor = 32515
 // OverlayOptions say how an overlay window behaves.
 type OverlayOptions struct {
 	Bounds       image.Rectangle // on the desktop, in physical pixels
-	Activate     bool            // takes the keyboard, as picking a region does; otherwise it never takes the focus
+	Activate     bool            // takes the keyboard, as picking a region does; otherwise it never takes focus
 	ClickThrough bool            // the mouse goes through to the windows below
 	Excluded     bool            // left out of screen recordings and screenshots
+	Opaque       bool            // 100% opaque surface presented via GDI BitBlt instead of WS_EX_LAYERED
 }
 
 // overlayState is what an overlay window has besides a normal window's input.
@@ -109,6 +113,8 @@ type overlayState struct {
 	bitmap        uintptr
 	bits          []byte // the DIB section's premultiplied BGRA pixels
 	size          image.Point
+	opaque        bool // non-layered WS_POPUP presented via BitBlt from memDC
+	shown         bool // opaque window has been revealed after its first present
 	clickThru     bool
 	forwardClose  bool // a request to close goes to the main window
 	activated     bool // opened with Activate: true
@@ -135,7 +141,10 @@ func OpenOverlay(o OverlayOptions) (*Window, error) {
 	if overlayClassErr != nil {
 		return nil, overlayClassErr
 	}
-	ex := uintptr(exLayered | exTopmost | exToolWindow)
+	ex := uintptr(exTopmost | exToolWindow)
+	if !o.Opaque {
+		ex |= exLayered
+	}
 	if !o.Activate {
 		ex |= exNoActivate
 	}
@@ -149,7 +158,7 @@ func OpenOverlay(o OverlayOptions) (*Window, error) {
 		return nil, fmt.Errorf("CreateWindowExW: %w", e)
 	}
 	w := &Window{Handle: hwnd, cursor: Arrow, overlay: &overlayState{
-		bounds: b, clickThru: o.ClickThrough, forwardClose: !o.Activate, activated: o.Activate, countedActive: o.Activate,
+		bounds: b, opaque: o.Opaque, clickThru: o.ClickThrough, forwardClose: !o.Activate, activated: o.Activate, countedActive: o.Activate,
 	}}
 	windows.Store(hwnd, w)
 	// Without an IME keys come as themselves, as the brush keys over a drawing need, until TextInput asks for it.
@@ -163,18 +172,23 @@ func OpenOverlay(o OverlayOptions) (*Window, error) {
 			return nil, err
 		}
 	}
-	// It shows on its first PresentLayered; until then a layered window has no pixels.
 	if o.Activate {
 		captureForeground()
 		overlayFocusMu.Lock()
 		activeKeyOverlays++
 		overlayFocusMu.Unlock()
-		const show = 5
-		showWindow.Call(hwnd, show)
-		forceForeground(hwnd)
-	} else {
-		const showNoActivate = 4
-		showWindow.Call(hwnd, showNoActivate)
+	}
+	// Layered windows stay invisible until their first UpdateLayeredWindowIndirect; opaque windows wait to call
+	// ShowWindow until their first Present fills memDC so there is never an unpainted flash.
+	if !o.Opaque {
+		if o.Activate {
+			const show = 5
+			showWindow.Call(hwnd, show)
+			forceForeground(hwnd)
+		} else {
+			const showNoActivate = 4
+			showWindow.Call(hwnd, showNoActivate)
+		}
 	}
 	return w, nil
 }
@@ -190,6 +204,16 @@ func (w *Window) Bounds() image.Rectangle {
 // PresentLayered shows a premultiplied RGBA image the overlay's size, updating the screen within dirty only
 // (everything when dirty is empty).
 func (w *Window) PresentLayered(rgba []byte, width, height int, dirty image.Rectangle) error {
+	if dirty.Empty() {
+		return w.PresentLayeredRects(rgba, width, height, nil)
+	}
+	return w.PresentLayeredRects(rgba, width, height, []image.Rectangle{dirty})
+}
+
+// PresentLayeredRects shows a premultiplied RGBA image the overlay's size, updating only the given dirty rectangles
+// (everything when rects is empty). Opaque overlays bypass WS_EX_LAYERED / UpdateLayeredWindowIndirect and BitBlt
+// only the dirty rectangles from their persistent DIBSection for minimal DWM overhead on high-res displays.
+func (w *Window) PresentLayeredRects(rgba []byte, width, height int, rects []image.Rectangle) error {
 	o := w.overlay
 	if o == nil {
 		return errors.New("present: not an overlay")
@@ -198,40 +222,128 @@ func (w *Window) PresentLayered(rgba []byte, width, height int, dirty image.Rect
 		return errors.New("present: bad image")
 	}
 	full := image.Rect(0, 0, width, height)
+	forceFull := false
 	if o.size != full.Size() {
 		if err := o.allocate(width, height); err != nil {
 			return err
 		}
-		dirty = full
+		forceFull = true
 	}
-	if dirty.Empty() {
-		dirty = full
+	var clean []image.Rectangle
+	if forceFull || len(rects) == 0 {
+		clean = []image.Rectangle{full}
+	} else {
+		clean = make([]image.Rectangle, 0, len(rects))
+		for _, r := range rects {
+			r = r.Intersect(full)
+			if !r.Empty() {
+				clean = append(clean, r)
+			}
+		}
+		if len(clean) == 0 {
+			return nil
+		}
 	}
-	dirty = dirty.Intersect(full)
-	swizzlePremulBGRA(o.bits, rgba, width, dirty)
+	for _, r := range clean {
+		swizzlePremulBGRA(o.bits, rgba, width, r)
+	}
+	if o.opaque {
+		if !o.shown {
+			o.shown = true
+			if o.activated {
+				const show = 5
+				showWindow.Call(w.Handle, show)
+				forceForeground(w.Handle)
+			} else {
+				const showNoActivate = 4
+				showWindow.Call(w.Handle, showNoActivate)
+			}
+			clean = []image.Rectangle{full}
+		}
+		dc, _, _ := getDC.Call(w.Handle)
+		if dc == 0 {
+			return errors.New("present: GetDC failed")
+		}
+		defer releaseDC.Call(w.Handle, dc)
+		const srccopy = 0x00CC0020
+		for _, r := range clean {
+			bitBlt.Call(dc, uintptr(r.Min.X), uintptr(r.Min.Y), uintptr(r.Dx()), uintptr(r.Dy()),
+				o.memDC, uintptr(r.Min.X), uintptr(r.Min.Y), srccopy)
+		}
+		return nil
+	}
 	type point struct{ X, Y int32 }
 	pos := point{int32(o.bounds.Min.X), int32(o.bounds.Min.Y)}
 	size := point{int32(width), int32(height)}
 	var src point
 	blend := [4]byte{0, 0, 255, 1} // AC_SRC_OVER, no flags, opaque constant alpha, AC_SRC_ALPHA
-	rc := rect{int32(dirty.Min.X), int32(dirty.Min.Y), int32(dirty.Max.X), int32(dirty.Max.Y)}
-	info := struct {
-		Size  uint32
-		Dst   uintptr
-		DstPt *point
-		Sz    *point
-		Src   uintptr
-		SrcPt *point
-		Key   uint32
-		Blend *[4]byte
-		Flags uint32
-		Dirty *rect
-	}{Dst: 0, DstPt: &pos, Sz: &size, Src: o.memDC, SrcPt: &src, Blend: &blend, Flags: 2, Dirty: &rc} // ULW_ALPHA
-	info.Size = uint32(unsafe.Sizeof(info))
-	if r, _, e := updateLayeredIndirect.Call(w.Handle, uintptr(unsafe.Pointer(&info))); r == 0 {
-		return fmt.Errorf("UpdateLayeredWindowIndirect: %w", e)
+	commit := func(r image.Rectangle) error {
+		rc := rect{int32(r.Min.X), int32(r.Min.Y), int32(r.Max.X), int32(r.Max.Y)}
+		info := struct {
+			Size  uint32
+			Dst   uintptr
+			DstPt *point
+			Sz    *point
+			Src   uintptr
+			SrcPt *point
+			Key   uint32
+			Blend *[4]byte
+			Flags uint32
+			Dirty *rect
+		}{Dst: 0, DstPt: &pos, Sz: &size, Src: o.memDC, SrcPt: &src, Blend: &blend, Flags: 2, Dirty: &rc} // ULW_ALPHA
+		info.Size = uint32(unsafe.Sizeof(info))
+		if res, _, e := updateLayeredIndirect.Call(w.Handle, uintptr(unsafe.Pointer(&info))); res == 0 {
+			return fmt.Errorf("UpdateLayeredWindowIndirect: %w", e)
+		}
+		return nil
 	}
-	return nil
+	if len(clean) == 1 {
+		return commit(clean[0])
+	}
+	var union image.Rectangle
+	sumArea := 0
+	for _, r := range clean {
+		union = union.Union(r)
+		sumArea += r.Dx() * r.Dy()
+	}
+	unionArea := union.Dx() * union.Dy()
+	// When dirty strips are sparse (e.g. selection edges + distant tag), committing each strip avoids copying
+	// megabytes of untouched interior through NtUserUpdateLayeredWindow.
+	if len(clean) <= 8 && sumArea*3 < unionArea {
+		for _, r := range clean {
+			if err := commit(r); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	return commit(union)
+}
+
+// paint handles WM_PAINT for an opaque overlay by blitting the invalidated rectangle from memDC.
+func (o *overlayState) paint(hwnd uintptr) {
+	type paintStruct struct {
+		DC      uintptr
+		Erase   int32
+		Paint   rect
+		Restore int32
+		IncUpd  int32
+		RGB     [32]byte
+	}
+	var ps paintStruct
+	dc, _, _ := beginPaint.Call(hwnd, uintptr(unsafe.Pointer(&ps)))
+	if dc != 0 {
+		if o.memDC != 0 {
+			r := image.Rect(int(ps.Paint.Left), int(ps.Paint.Top), int(ps.Paint.Right), int(ps.Paint.Bottom)).
+				Intersect(image.Rect(0, 0, o.size.X, o.size.Y))
+			if !r.Empty() {
+				const srccopy = 0x00CC0020
+				bitBlt.Call(dc, uintptr(r.Min.X), uintptr(r.Min.Y), uintptr(r.Dx()), uintptr(r.Dy()),
+					o.memDC, uintptr(r.Min.X), uintptr(r.Min.Y), srccopy)
+			}
+		}
+		endPaint.Call(hwnd, uintptr(unsafe.Pointer(&ps)))
+	}
 }
 
 // allocate makes the DIB section the overlay is drawn from.

@@ -7,8 +7,7 @@ import (
 	"math"
 	"runtime"
 	"sync"
-
-	"golang.org/x/image/draw"
+	"unsafe"
 
 	"github.com/btelolabs/btelo-forge/internal/capture"
 	"github.com/btelolabs/btelo-forge/internal/gfx"
@@ -108,10 +107,11 @@ type pickScreen struct {
 	dimmed     *image.RGBA
 	hovered    image.Rectangle // display-local auto-snapped window/popup rect, or empty
 	hoverTitle string
-	baseDrawn  bool            // dimmed backdrop has been copied to s.c.Img
-	barKind    pickBarKind     // top bar currently on s.c.Img
-	barRect    image.Rectangle // bounds of the top bar currently on s.c.Img
-	prevDirty  image.Rectangle // union of dynamic elements drawn on the last frame
+	baseDrawn  bool              // dimmed backdrop has been initialized on s.c.Img
+	barKind    pickBarKind       // top bar currently on s.c.Img
+	barRect    image.Rectangle   // bounds of the top bar currently on s.c.Img
+	prevActive image.Rectangle   // bright/clear cutout currently on s.c.Img
+	prevChrome []image.Rectangle // small dynamic overlay elements drawn on the last frame
 }
 
 // pickRegion lets the user choose part of any display over a live transparent overlay: a drag picks a rectangle of
@@ -142,7 +142,9 @@ func (a *App) pickRegionWith(what pickPurpose, opts pickOptions, done func(d cap
 	order = append(order, focus)
 	p := &regionPick{what: what, windows: opts.windows, done: done}
 	for _, d := range order {
-		s, err := a.openSurface(OverlayOptions{Bounds: displayBounds(d), Activate: true, Excluded: true})
+		key := d.Key()
+		hasSnap := opts.snaps != nil && opts.snaps[key] != nil
+		s, err := a.openSurface(OverlayOptions{Bounds: displayBounds(d), Activate: true, Excluded: true, Opaque: hasSnap})
 		if err != nil {
 			for _, ps := range p.screens {
 				ps.s.close()
@@ -154,7 +156,6 @@ func (a *App) pickRegionWith(what pickPurpose, opts pickOptions, done func(d cap
 			done(chosen, image.Rectangle{}, true)
 			return
 		}
-		key := d.Key()
 		ps := pickScreen{s: s, d: d}
 		if opts.snaps != nil {
 			ps.snap = opts.snaps[key]
@@ -584,32 +585,133 @@ func (a *App) drawPick(p *regionPick, i int) {
 func (a *App) drawPickLive(p *regionPick, i int) {
 	ps := &p.screens[i]
 	u, c, d := &ps.s.u, ps.s.c, ps.d
+	full := c.Img.Rect
 	u.cursor = CursorCross
-	c.ClearTo(color.RGBA{0, 0, 0, 110})
+
+	liveDim := color.RGBA{0, 0, 0, 110}
+	liveClear := color.RGBA{0, 0, 0, 1} // nearly transparent so the window keeps receiving mouse input
+
+	var wantBar pickBarKind
+	var activeRect image.Rectangle
+	var showHandles bool
 	switch {
 	case p.dragging && p.on == i:
-		r := p.region()
-		// Nearly transparent rather than clear, so the window keeps the mouse there.
-		draw.Draw(c.Img, r, image.NewUniform(color.RGBA{0, 0, 0, 1}), image.Point{}, draw.Src)
-		drawSelectionChrome(u, r, "", p.what.hue, false)
+		wantBar = barNone
+		activeRect = p.region()
 	case p.adjusting && p.on == i:
-		r := p.adjRect
-		draw.Draw(c.Img, r, image.NewUniform(color.RGBA{0, 0, 0, 1}), image.Point{}, draw.Src)
-		drawSelectionChrome(u, r, "", p.what.hue, true)
-		drawPickBar(u, pickPurpose{glyph: p.what.glyph, hue: p.what.hue, title: p.what.title,
-			hint: u.t("Drag handles or arrows to adjust · Enter or double-click captures · Esc cancels")}, float32(d.Width))
+		wantBar = barAdjust
+		activeRect = p.adjRect
+		showHandles = true
 		if p.adjDrag != handleNone {
 			u.cursor = handleCursor(p.adjDrag)
 		} else {
-			u.cursor = handleCursor(p.hitHandle(u, r, image.Pt(int(u.mx), int(u.my))))
+			u.cursor = handleCursor(p.hitHandle(u, activeRect, image.Pt(int(u.mx), int(u.my))))
 		}
 	default:
-		drawPickBar(u, p.what, float32(d.Width))
-		// A crosshair through the pointer helps lining the corner up; it is off the window once the pointer leaves.
-		c.Fill(gfx.Rect{X: 0, Y: u.my, W: float32(d.Width), H: 1}, gfx.Alpha(colWhite, 0.35))
-		c.Fill(gfx.Rect{X: u.mx, Y: 0, W: 1, H: float32(d.Height)}, gfx.Alpha(colWhite, 0.35))
+		wantBar = barIdle
 	}
-	ps.s.end(image.Rectangle{})
+
+	var dirty []image.Rectangle
+	addDirty := func(r image.Rectangle) {
+		r = r.Intersect(full)
+		if !r.Empty() {
+			dirty = append(dirty, r)
+		}
+	}
+	restore := func(r image.Rectangle) {
+		r = r.Intersect(full)
+		if r.Empty() {
+			return
+		}
+		if !activeRect.Empty() && r.In(activeRect) {
+			fillRectSolid(c.Img, r, liveClear)
+			return
+		}
+		fillRectSolid(c.Img, r, liveDim)
+		if in := r.Intersect(activeRect); !in.Empty() {
+			fillRectSolid(c.Img, in, liveClear)
+		}
+	}
+
+	if !ps.baseDrawn {
+		fillRectSolid(c.Img, full, liveDim)
+		if !activeRect.Empty() {
+			fillRectSolid(c.Img, activeRect, liveClear)
+		}
+		ps.baseDrawn = true
+		ps.barKind = barNone
+		ps.barRect = image.Rectangle{}
+		ps.prevActive = activeRect
+		ps.prevChrome = nil
+		dirty = []image.Rectangle{full}
+	} else {
+		if ps.prevActive != activeRect {
+			for _, s := range subtractRect(ps.prevActive, activeRect) {
+				fillRectSolid(c.Img, s, liveDim)
+				addDirty(s)
+			}
+			for _, s := range subtractRect(activeRect, ps.prevActive) {
+				fillRectSolid(c.Img, s, liveClear)
+				addDirty(s)
+			}
+			ps.prevActive = activeRect
+		}
+		for _, r := range ps.prevChrome {
+			restore(r)
+			addDirty(r)
+		}
+		if wantBar != ps.barKind && !ps.barRect.Empty() {
+			restore(ps.barRect)
+			addDirty(ps.barRect)
+			ps.barRect = image.Rectangle{}
+		}
+	}
+
+	var newChrome []image.Rectangle
+	addChrome := func(r image.Rectangle) {
+		r = r.Intersect(full)
+		if !r.Empty() {
+			newChrome = append(newChrome, r)
+			dirty = append(dirty, r)
+		}
+	}
+
+	if !activeRect.Empty() {
+		for _, cr := range drawSelectionChrome(u, activeRect, "", p.what.hue, showHandles) {
+			addChrome(cr)
+		}
+	}
+
+	barPurpose := p.what
+	if wantBar == barAdjust {
+		barPurpose.hint = u.t("Drag handles or arrows to adjust · Enter or double-click captures · Esc cancels")
+	}
+	if wantBar != barNone {
+		needBar := wantBar != ps.barKind || ps.barRect.Empty() || anyRectOverlaps(dirty, ps.barRect)
+		if needBar {
+			if !ps.barRect.Empty() {
+				restore(ps.barRect)
+				addDirty(ps.barRect)
+			}
+			br := drawPickBar(u, barPurpose, float32(d.Width))
+			ps.barRect = br
+			addDirty(br)
+		}
+	}
+	ps.barKind = wantBar
+
+	inDisplay := u.mx >= 0 && u.my >= 0 && u.mx < float32(d.Width) && u.my < float32(d.Height)
+	if inDisplay && !p.dragging && !p.adjusting {
+		arm := u.px(32)
+		hBar := gfx.Rect{X: u.mx - arm, Y: u.my, W: 2 * arm, H: 1}
+		vBar := gfx.Rect{X: u.mx, Y: u.my - arm, W: 1, H: 2 * arm}
+		c.Fill(hBar, gfx.Alpha(colWhite, 0.7))
+		c.Fill(vBar, gfx.Alpha(colWhite, 0.7))
+		addChrome(image.Rect(int(u.mx-arm)-1, int(u.my-arm)-1, int(u.mx+arm)+2, int(u.my+arm)+2))
+	}
+
+	ps.prevChrome = newChrome
+	ps.s.endRects(dirty)
 }
 
 func (a *App) drawPickFrozen(p *regionPick, i int) {
@@ -632,31 +734,6 @@ func (a *App) drawPickFrozen(p *regionPick, i int) {
 		wantBar = barIdle
 	}
 
-	var dirty image.Rectangle
-	if !ps.baseDrawn {
-		copyRect(c.Img, ps.dimmed, full)
-		ps.baseDrawn = true
-		ps.barKind = barNone
-		ps.barRect = image.Rectangle{}
-		ps.prevDirty = image.Rectangle{}
-		dirty = full
-	} else {
-		dirty = ps.prevDirty
-		copyRect(c.Img, ps.dimmed, ps.prevDirty)
-		if wantBar != ps.barKind && !ps.barRect.Empty() {
-			copyRect(c.Img, ps.dimmed, ps.barRect)
-			dirty = dirty.Union(ps.barRect)
-			ps.barRect = image.Rectangle{}
-		}
-	}
-
-	var newDirty image.Rectangle
-	addDirty := func(r image.Rectangle) {
-		if !r.Empty() {
-			newDirty = newDirty.Union(r)
-		}
-	}
-
 	var activeRect image.Rectangle
 	var activeTitle string
 	var showHandles bool
@@ -676,10 +753,76 @@ func (a *App) drawPickFrozen(p *regionPick, i int) {
 		activeTitle = ps.hoverTitle
 	}
 
+	var dirty []image.Rectangle
+	addDirty := func(r image.Rectangle) {
+		r = r.Intersect(full)
+		if !r.Empty() {
+			dirty = append(dirty, r)
+		}
+	}
+	restore := func(r image.Rectangle) {
+		r = r.Intersect(full)
+		if r.Empty() {
+			return
+		}
+		if !activeRect.Empty() && r.In(activeRect) {
+			copyRect(c.Img, ps.snap, r)
+			return
+		}
+		copyRect(c.Img, ps.dimmed, r)
+		if in := r.Intersect(activeRect); !in.Empty() {
+			copyRect(c.Img, ps.snap, in)
+		}
+	}
+
+	if !ps.baseDrawn {
+		copyRect(c.Img, ps.dimmed, full)
+		if !activeRect.Empty() {
+			copyRect(c.Img, ps.snap, activeRect)
+		}
+		ps.baseDrawn = true
+		ps.barKind = barNone
+		ps.barRect = image.Rectangle{}
+		ps.prevActive = activeRect
+		ps.prevChrome = nil
+		dirty = []image.Rectangle{full}
+	} else {
+		// Update only the thin strips where the bright cutout grew or shrank; untouched interior pixels are never copied.
+		if ps.prevActive != activeRect {
+			for _, s := range subtractRect(ps.prevActive, activeRect) {
+				copyRect(c.Img, ps.dimmed, s)
+				addDirty(s)
+			}
+			for _, s := range subtractRect(activeRect, ps.prevActive) {
+				copyRect(c.Img, ps.snap, s)
+				addDirty(s)
+			}
+			ps.prevActive = activeRect
+		}
+		for _, r := range ps.prevChrome {
+			restore(r)
+			addDirty(r)
+		}
+		if wantBar != ps.barKind && !ps.barRect.Empty() {
+			restore(ps.barRect)
+			addDirty(ps.barRect)
+			ps.barRect = image.Rectangle{}
+		}
+	}
+
+	var newChrome []image.Rectangle
+	addChrome := func(r image.Rectangle) {
+		r = r.Intersect(full)
+		if !r.Empty() {
+			newChrome = append(newChrome, r)
+			dirty = append(dirty, r)
+		}
+	}
+
 	if !activeRect.Empty() {
-		copyRect(c.Img, ps.snap, activeRect)
-		addDirty(activeRect)
-		addDirty(drawSelectionChrome(u, activeRect, activeTitle, p.what.hue, showHandles))
+		for _, cr := range drawSelectionChrome(u, activeRect, activeTitle, p.what.hue, showHandles) {
+			addChrome(cr)
+		}
 	}
 
 	// Draw or restore the top purpose bar when it changed or when dynamic elements overlapped it.
@@ -688,15 +831,15 @@ func (a *App) drawPickFrozen(p *regionPick, i int) {
 		barPurpose.hint = u.t("Drag handles or arrows to adjust · Enter or double-click captures · Esc cancels")
 	}
 	if wantBar != barNone {
-		needBar := wantBar != ps.barKind || ps.barRect.Empty() || dirty.Overlaps(ps.barRect) || newDirty.Overlaps(ps.barRect)
+		needBar := wantBar != ps.barKind || ps.barRect.Empty() || anyRectOverlaps(dirty, ps.barRect)
 		if needBar {
 			if !ps.barRect.Empty() {
-				copyRect(c.Img, ps.dimmed, ps.barRect)
-				dirty = dirty.Union(ps.barRect)
+				restore(ps.barRect)
+				addDirty(ps.barRect)
 			}
 			br := drawPickBar(u, barPurpose, float32(d.Width))
 			ps.barRect = br
-			dirty = dirty.Union(br)
+			addDirty(br)
 		}
 	}
 	ps.barKind = wantBar
@@ -710,7 +853,7 @@ func (a *App) drawPickFrozen(p *regionPick, i int) {
 			vBar := gfx.Rect{X: u.mx, Y: u.my - arm, W: 1, H: 2 * arm}
 			c.Fill(hBar, gfx.Alpha(colWhite, 0.7))
 			c.Fill(vBar, gfx.Alpha(colWhite, 0.7))
-			addDirty(image.Rect(int(u.mx-arm)-1, int(u.my-arm)-1, int(u.mx+arm)+2, int(u.my+arm)+2))
+			addChrome(image.Rect(int(u.mx-arm)-1, int(u.my-arm)-1, int(u.mx+arm)+2, int(u.my+arm)+2))
 		}
 		var measure image.Rectangle
 		if (p.dragging || p.adjusting) && p.on == i {
@@ -718,17 +861,16 @@ func (a *App) drawPickFrozen(p *regionPick, i int) {
 		} else if !ps.hovered.Empty() {
 			measure = ps.hovered
 		}
-		addDirty(drawPickLoupe(u, ps.snap, image.Pt(int(u.mx), int(u.my)), measure, ps.barRect, d))
+		addChrome(drawPickLoupe(u, ps.snap, image.Pt(int(u.mx), int(u.my)), measure, ps.barRect, d))
 	}
 
-	dirty = dirty.Union(newDirty).Intersect(full)
-	ps.prevDirty = newDirty.Intersect(full)
-	ps.s.end(dirty)
+	ps.prevChrome = newChrome
+	ps.s.endRects(dirty)
 }
 
 // drawSelectionChrome draws the outline, optional 8 resize handles, and dimension/title pill for r, returning
-// the bounding rectangle of everything drawn.
-func drawSelectionChrome(u *ctx, r image.Rectangle, title string, hue color.RGBA, handles bool) image.Rectangle {
+// the separate small rectangles drawn (4 edge strips + tag) so callers never dirty the untouched interior of r.
+func drawSelectionChrome(u *ctx, r image.Rectangle, title string, hue color.RGBA, handles bool) []image.Rectangle {
 	c := u.c
 	box := gfx.Rect{X: float32(r.Min.X), Y: float32(r.Min.Y), W: float32(r.Dx()), H: float32(r.Dy())}
 	w := max(u.px(2), 1)
@@ -740,18 +882,25 @@ func drawSelectionChrome(u *ctx, r image.Rectangle, title string, hue color.RGBA
 	} {
 		c.Fill(e, hue)
 	}
-	wi := int(math.Ceil(float64(w)))
-	bounds := image.Rect(r.Min.X-wi, r.Min.Y-wi, r.Max.X+wi, r.Max.Y+wi)
+	padOut := int(math.Ceil(float64(w))) + 1
+	padIn := 1
 	if handles {
 		hs := max(u.px(8), 6)
 		half := hs / 2
-		hsi := int(math.Ceil(float64(half))) + 2
+		hsi := int(math.Ceil(float64(half))) + 3
 		for _, hp := range handlePoints(r) {
 			hr := gfx.Rect{X: float32(hp.p.X) - half, Y: float32(hp.p.Y) - half, W: hs, H: hs}
 			c.Fill(hr, colWhite)
 			c.Outline(hr, max(u.px(1.5), 1), hue)
 		}
-		bounds = bounds.Union(image.Rect(r.Min.X-hsi, r.Min.Y-hsi, r.Max.X+hsi, r.Max.Y+hsi))
+		padOut = max(padOut, hsi)
+		padIn = max(padIn, hsi)
+	}
+	rects := []image.Rectangle{
+		image.Rect(r.Min.X-padOut, r.Min.Y-padOut, r.Max.X+padOut, r.Min.Y+padIn),
+		image.Rect(r.Min.X-padOut, r.Max.Y-padIn, r.Max.X+padOut, r.Max.Y+padOut),
+		image.Rect(r.Min.X-padOut, r.Min.Y-padOut, r.Min.X+padIn, r.Max.Y+padOut),
+		image.Rect(r.Max.X-padIn, r.Min.Y-padOut, r.Max.X+padOut, r.Max.Y+padOut),
 	}
 	label := fmt.Sprintf("%d × %d", r.Dx(), r.Dy())
 	if title != "" {
@@ -770,7 +919,7 @@ func drawSelectionChrome(u *ctx, r image.Rectangle, title string, hue color.RGBA
 	tag := gfx.Rect{X: lx, Y: ly, W: lw, H: lh}
 	c.Fill(tag, gfx.Alpha(colBlack, 0.84))
 	u.label(f, tag, text, colWhite, 0.5)
-	return bounds.Union(tag.Pixels().Inset(-1))
+	return append(rects, tag.Pixels().Inset(-1))
 }
 
 // drawPickLoupe renders a 15×15 pixel magnifier @ 8× zoom with grid, crosshair, dimensions/coords, and #RRGGBB
@@ -919,6 +1068,66 @@ func drawPickBar(u *ctx, what pickPurpose, width float32) image.Rectangle {
 	return bar.Pixels().Inset(-1)
 }
 
+// subtractRect returns 0–4 non-overlapping rectangles covering a \ b.
+func subtractRect(a, b image.Rectangle) []image.Rectangle {
+	if a.Empty() {
+		return nil
+	}
+	inter := a.Intersect(b)
+	if inter.Empty() {
+		return []image.Rectangle{a}
+	}
+	if inter == a {
+		return nil
+	}
+	var out []image.Rectangle
+	if a.Min.Y < inter.Min.Y {
+		out = append(out, image.Rect(a.Min.X, a.Min.Y, a.Max.X, inter.Min.Y))
+	}
+	if inter.Max.Y < a.Max.Y {
+		out = append(out, image.Rect(a.Min.X, inter.Max.Y, a.Max.X, a.Max.Y))
+	}
+	if a.Min.X < inter.Min.X {
+		out = append(out, image.Rect(a.Min.X, inter.Min.Y, inter.Min.X, inter.Max.Y))
+	}
+	if inter.Max.X < a.Max.X {
+		out = append(out, image.Rect(inter.Max.X, inter.Min.Y, a.Max.X, inter.Max.Y))
+	}
+	return out
+}
+
+func anyRectOverlaps(rects []image.Rectangle, target image.Rectangle) bool {
+	if target.Empty() {
+		return false
+	}
+	for _, r := range rects {
+		if r.Overlaps(target) {
+			return true
+		}
+	}
+	return false
+}
+
+// fillRectSolid fills r inside img with premultiplied RGBA color col using 32-bit word writes.
+func fillRectSolid(img *image.RGBA, r image.Rectangle, col color.RGBA) {
+	if img == nil {
+		return
+	}
+	r = r.Intersect(img.Rect)
+	if r.Empty() {
+		return
+	}
+	dx := r.Dx()
+	word := uint32(col.R) | uint32(col.G)<<8 | uint32(col.B)<<16 | uint32(col.A)<<24
+	for y := r.Min.Y; y < r.Max.Y; y++ {
+		off := img.PixOffset(r.Min.X, y)
+		row := unsafe.Slice((*uint32)(unsafe.Pointer(unsafe.SliceData(img.Pix[off:]))), dx)
+		for i := range row {
+			row[i] = word
+		}
+	}
+}
+
 // copyRect copies pixels inside r from src into dst row-by-row without allocating.
 func copyRect(dst, src *image.RGBA, r image.Rectangle) {
 	if dst == nil || src == nil {
@@ -940,7 +1149,7 @@ func copyRect(dst, src *image.RGBA, r image.Rectangle) {
 	}
 }
 
-// dimSnapshot returns an opaque darkened copy (~55% brightness) of src, parallelized across rows for 4K/5K displays.
+// dimSnapshot returns an opaque darkened copy (~55% brightness) of src, parallelized across rows with 32-bit SWAR.
 func dimSnapshot(src *image.RGBA) *image.RGBA {
 	if src == nil {
 		return nil
@@ -952,15 +1161,13 @@ func dimSnapshot(src *image.RGBA) *image.RGBA {
 		return dst
 	}
 	run := func(y0, y1 int) {
-		rowBytes := w * 4
 		for y := y0; y < y1; y++ {
-			sp := src.Pix[y*src.Stride : y*src.Stride+rowBytes]
-			dp := dst.Pix[y*dst.Stride : y*dst.Stride+rowBytes]
-			for i := 0; i < rowBytes; i += 4 {
-				dp[i] = uint8((uint32(sp[i]) * 140) >> 8)
-				dp[i+1] = uint8((uint32(sp[i+1]) * 140) >> 8)
-				dp[i+2] = uint8((uint32(sp[i+2]) * 140) >> 8)
-				dp[i+3] = 255
+			sw := unsafe.Slice((*uint32)(unsafe.Pointer(unsafe.SliceData(src.Pix[y*src.Stride:]))), w)
+			dw := unsafe.Slice((*uint32)(unsafe.Pointer(unsafe.SliceData(dst.Pix[y*dst.Stride:]))), w)
+			for i, v := range sw {
+				rb := ((v & 0x00ff00ff) * 140) >> 8
+				g := ((v >> 8) & 0x000000ff) * 140
+				dw[i] = (rb & 0x00ff00ff) | (g & 0x0000ff00) | 0xff000000
 			}
 		}
 	}

@@ -39,6 +39,9 @@ func Displays() ([]Display, error) {
 	return list, nil
 }
 
+// DisplaysMatch returns false on macOS so Display enumeration refreshes via CoreGraphics.
+func DisplaysMatch(_ []Display) bool { return false }
+
 // displayIDOf extracts the CGDirectDisplayID from a Display.
 func displayIDOf(d Display) uint32 {
 	if s, ok := strings.CutPrefix(d.Device, "CGDisplay:"); ok {

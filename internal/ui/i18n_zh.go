@@ -1706,4 +1706,10 @@ var zh = map[string]string{
 	"Mute or unmute":               "静音 / 取消静音",
 	"Fill the window with the video, or show the tabs again": "视频铺满窗口 / 恢复标签栏",
 	"Edit the video in the video editor":                     "在视频编辑器里编辑这个视频",
+	"Copy video":                                             "复制视频",
+	"Copy path":                                              "复制路径",
+	"Copy the video file":                                    "复制视频文件",
+	"Copy the video's path":                                  "复制视频路径",
+	"Copy the video file (%s)":                               "复制视频文件（%s）",
+	"Copy the video's path (%s)":                             "复制视频路径（%s）",
 }

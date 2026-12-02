@@ -125,26 +125,60 @@ func run(background bool, capture string, deadline time.Duration, files []string
 		takeFiles(w)
 	}
 	canvas := gfx.NewCanvas(1, 1)
-	var next time.Duration
-	draw := func(in ui.Input) error {
+	var (
+		next      time.Duration
+		drawn     bool
+		mainDue   time.Time
+		lastX     float32
+		lastY     float32
+		lastDown  bool
+		lastInact bool
+		lastW     int
+		lastH     int
+		lastScale float32
+	)
+	draw := func(in ui.Input, forceMain bool) error {
 		width, height := w.Size()
 		if width == 0 || height == 0 {
 			// Minimized or hidden: nothing to draw, but background work and a recording still need looking after.
 			next = app.Tick(in)
 			return nil
 		}
+		scale := w.Scale()
+		mainIdle := !forceMain && capture == "" && drawn &&
+			width == lastW && height == lastH && scale == lastScale &&
+			in.X == lastX && in.Y == lastY && in.Down == lastDown && in.Inactive == lastInact &&
+			(mainDue.IsZero() || time.Now().Before(mainDue))
+		if skipped, ovNext := app.OverlayTickOnly(&in, mainIdle); skipped {
+			next = ovNext
+			if mainIdle && !mainDue.IsZero() {
+				rem := max(time.Until(mainDue), time.Millisecond)
+				if next == 0 || rem < next {
+					next = rem
+				}
+			}
+			return nil
+		}
 		canvas.Resize(width, height)
-		next = app.Frame(in, canvas, w.Scale())
+		next = app.Frame(in, canvas, scale)
+		drawn = true
+		lastX, lastY, lastDown, lastInact = in.X, in.Y, in.Down, in.Inactive
+		lastW, lastH, lastScale = width, height, scale
+		if next > 0 {
+			mainDue = time.Now().Add(next)
+		} else {
+			mainDue = time.Time{}
+		}
 		return w.Present(canvas.Img.Pix, width, height)
 	}
 	w.SetRefresh(func() {
 		in := w.Input()
-		draw(ui.Input{X: in.X, Y: in.Y, Down: in.Down})
+		draw(ui.Input{X: in.X, Y: in.Y, Down: in.Down}, true)
 	})
 	started := time.Now()
 	settled := time.Time{}
 	for w.Poll() && !app.Quitting() {
-		if err := draw(w.Input()); err != nil {
+		if err := draw(w.Input(), false); err != nil {
 			return err
 		}
 		if capture != "" {

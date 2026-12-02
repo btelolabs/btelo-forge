@@ -212,6 +212,10 @@ func windowProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 				return maNoActivate
 			}
 		case wmSize, wmPaint:
+			if msg == wmPaint && w.overlay != nil && w.overlay.opaque {
+				w.overlay.paint(hwnd)
+				return 0
+			}
 			if w.Refresh != nil {
 				w.Refresh()
 			}

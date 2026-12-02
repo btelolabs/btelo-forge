@@ -320,3 +320,86 @@ func TestRecordBarClampingAndMixedDPIScale(t *testing.T) {
 		t.Errorf("mixed-DPI canvas size = %v, want 400x80", got)
 	}
 }
+
+func sumRectArea(rects []image.Rectangle) int {
+	total := 0
+	for _, r := range rects {
+		total += r.Dx() * r.Dy()
+	}
+	return total
+}
+
+func TestFrozenPickerSparseDirtyRectsAndOpaqueOverlay(t *testing.T) {
+	x, d := syntheticPickerHarness(t)
+	a, h := x.a, x.h
+	bg := color.RGBA{40, 90, 180, 255}
+	snap := solidSnap(d.Width, d.Height, bg, image.Rectangle{}, color.RGBA{})
+	snaps := map[string]*image.RGBA{d.Key(): snap}
+	dimmed := dimSnapshots(snaps)
+	// Full-screen maximized window: moving mouse inside must NOT re-copy/upload the whole interior.
+	windows := []capture.WindowRect{{Rect: image.Rect(0, 0, d.Width, d.Height), Title: "Maximized"}}
+
+	a.pickRegionWith(a.shotPick(shotClipboard), pickOptions{snaps: snaps, dimmed: dimmed, windows: windows}, func(capture.Display, image.Rectangle, bool) {})
+	o := h.open()[0]
+	if !o.opts.Opaque {
+		t.Error("frozen screenshot overlay should be opened with Opaque: true")
+	}
+	fullArea := d.Width * d.Height
+	// Initial frame draws full screen.
+	o.queued = append(o.queued, Input{X: 300, Y: 300})
+	x.frame(Input{})
+	// Hover move inside the same maximized window should touch < 15% of screen area (just loupe + chrome strips).
+	o.queued = append(o.queued, Input{X: 320, Y: 310})
+	x.frame(Input{})
+	if area := sumRectArea(o.lastRects); area == 0 || area > fullArea/6 {
+		t.Errorf("hover inside maximized window dirtied %d px (rects=%v), want < %d px", area, o.lastRects, fullArea/6)
+	}
+	// Dragging a large selection by 6px must only dirty thin edge strips + loupe + tag, not the whole box.
+	o.queued = append(o.queued,
+		Input{X: 100, Y: 100, Down: true, Pointer: []Pointer{{X: 100, Y: 100, Down: true}}},
+		Input{X: 1100, Y: 620, Down: true},
+		Input{X: 1106, Y: 626, Down: true},
+	)
+	for range 3 {
+		x.frame(Input{})
+	}
+	if area := sumRectArea(o.lastRects); area == 0 || area > fullArea/5 {
+		t.Errorf("6px drag extension dirtied %d px (rects=%v), want < %d px", area, o.lastRects, fullArea/5)
+	}
+	// Verify interior pixel of the dragged selection is un-dimmed.
+	if got := o.shown.RGBAAt(600, 360); got != bg {
+		t.Errorf("dragged interior pixel = %v, want %v", got, bg)
+	}
+}
+
+func TestLivePickerIncrementalDirtyAndOverlayTickOnly(t *testing.T) {
+	x, d := syntheticPickerHarness(t)
+	a, h := x.a, x.h
+	var done bool
+	a.pickRegion(a.recordPick(), func(capture.Display, image.Rectangle, bool) { done = true })
+	o := h.open()[0]
+	if o.opts.Opaque {
+		t.Error("live recording picker must stay translucent (Opaque: false)")
+	}
+	fullArea := d.Width * d.Height
+
+	// While picker is open, OverlayTickOnly skips main-window rendering completely.
+	in := Input{}
+	o.queued = append(o.queued, Input{X: 400, Y: 400})
+	if skipped, _ := a.OverlayTickOnly(&in, false); !skipped {
+		t.Fatal("OverlayTickOnly should skip main window while picker is active")
+	}
+	// Moving the mouse on the live picker updates only the small local crosshair, not full screen.
+	o.queued = append(o.queued, Input{X: 430, Y: 420})
+	if skipped, _ := a.OverlayTickOnly(&in, false); !skipped {
+		t.Fatal("OverlayTickOnly should continue skipping main window on hover")
+	}
+	if area := sumRectArea(o.lastRects); area == 0 || area > fullArea/10 {
+		t.Errorf("live picker hover dirtied %d px (rects=%v), want < %d px", area, o.lastRects, fullArea/10)
+	}
+	// Pressing Esc closes the picker and makes OverlayTickOnly return skipped=false so main window redraws.
+	o.queued = append(o.queued, Input{X: 430, Y: 420, Keys: []Key{{Code: keyEscape}}})
+	if skipped, _ := a.OverlayTickOnly(&in, false); skipped || !done {
+		t.Fatalf("after Esc: skipped=%v done=%v, want skipped=false done=true", skipped, done)
+	}
+}

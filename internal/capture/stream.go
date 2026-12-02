@@ -553,10 +553,12 @@ func startFFmpegFeed(o Options, so StreamOptions, gpuScale bool, frames *frameSt
 		cancel()
 		return nil, err
 	}
+	releaseBoost := boostCaptureProcess(cmd.Process.Pid)
 	f := &screenFeed{opts: o, gpu: gpuScale, cancel: cancel, done: make(chan struct{})}
 	frames.own(f)
 	go func() {
 		defer close(f.done)
+		defer releaseBoost()
 		defer cancel()
 		buf := make([]byte, frames.size)
 		var readErr error

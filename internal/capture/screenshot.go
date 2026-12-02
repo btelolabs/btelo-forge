@@ -70,6 +70,18 @@ func GrabDisplays(ctx context.Context, displays []Display, cursor, flush bool) (
 	return grabDisplays(ctx, displays, cursor, flush)
 }
 
+// GrabDisplaysWithDimmed captures every display and, where supported (Windows), produces the darkened backdrop copy
+// in the same single pass over the captured pixels. Platforms without fused dimming return nil for the second slice.
+func GrabDisplaysWithDimmed(ctx context.Context, displays []Display, cursor, flush bool) (snaps, dimmed []*image.RGBA, err error) {
+	if !Supported() {
+		return nil, nil, ErrUnsupported
+	}
+	if len(displays) == 0 {
+		return nil, nil, ErrNoDisplay
+	}
+	return grabDisplaysWithDim(ctx, displays, cursor, flush)
+}
+
 // CropDisplay extracts region (empty for the whole display) from a frozen display snapshot, rounding sides down to
 // even dimensions as GrabScreenshot does, and returns a standalone tight *image.RGBA.
 func CropDisplay(d Display, snap *image.RGBA, region image.Rectangle) *image.RGBA {

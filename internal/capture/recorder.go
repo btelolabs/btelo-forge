@@ -38,6 +38,8 @@ type Recorder struct {
 	cur      *segment
 	finished time.Duration // length of the segments before cur
 	levels   [2]float32
+	bytes    int64
+	bytesAt  time.Time
 	failed   error
 	ended    chan struct{} // closed when the recording stopped by itself
 	stopped  bool
@@ -45,22 +47,23 @@ type Recorder struct {
 
 // segment is one ffmpeg run, from a start or resume to the next pause or stop.
 type segment struct {
-	cmd       *exec.Cmd
-	stdin     io.WriteCloser
-	stderr    *tailBuffer
-	started   time.Time
-	exited    chan struct{}
-	exitErr   error
-	quit      chan struct{} // closed by end to stop the audio sources and the mixer
-	drain     chan struct{} // closed by stop: bring the sound up to just behind real time
-	ending    sync.Once
-	audio     sync.WaitGroup
-	conn      net.Conn
-	connMu    sync.Mutex
-	closing   bool
-	listening bool  // the sound goes to ffmpeg through a connection
-	origin    int64 // the counter reading the segment's sound is timed from
-	onStop    func()
+	cmd          *exec.Cmd
+	stdin        io.WriteCloser
+	stderr       *tailBuffer
+	started      time.Time
+	exited       chan struct{}
+	exitErr      error
+	quit         chan struct{} // closed by end to stop the audio sources and the mixer
+	drain        chan struct{} // closed by stop: bring the sound up to just behind real time
+	ending       sync.Once
+	audio        sync.WaitGroup
+	conn         net.Conn
+	connMu       sync.Mutex
+	closing      bool
+	listening    bool  // the sound goes to ffmpeg through a connection
+	origin       int64 // the counter reading the segment's sound is timed from
+	onStop       func()
+	releaseBoost func()
 }
 
 // Start begins recording; it returns once ffmpeg and the audio devices are running.
@@ -98,18 +101,31 @@ func (r *Recorder) Path() string { return r.opts.Path }
 // Options are what is being recorded.
 func (r *Recorder) Options() Options { return r.opts }
 
-// Status reports the length, size and sound levels so far.
+// Status reports the length, size and sound levels so far. File sizes are cached for 1 s while recording
+// (matching Matroska's 1 s cluster flush) and queried outside the mutex so UI polling never stalls audio or disk I/O.
 func (r *Recorder) Status() Status {
 	r.mu.Lock()
-	defer r.mu.Unlock()
-	s := Status{Elapsed: r.finished, Paused: r.cur == nil, System: r.levels[0], Mic: r.levels[1]}
+	s := Status{Elapsed: r.finished, Paused: r.cur == nil, System: r.levels[0], Mic: r.levels[1], Bytes: r.bytes}
 	if r.cur != nil {
 		s.Elapsed += time.Since(r.cur.started)
 	}
-	for _, p := range r.parts {
-		if st, err := os.Stat(p); err == nil {
-			s.Bytes += st.Size()
+	needStat := len(r.parts) > 0 && (r.cur == nil || time.Since(r.bytesAt) >= time.Second)
+	var parts []string
+	if needStat {
+		parts = slices.Clone(r.parts)
+	}
+	r.mu.Unlock()
+	if needStat {
+		var total int64
+		for _, p := range parts {
+			if st, err := os.Stat(p); err == nil {
+				total += st.Size()
+			}
 		}
+		r.mu.Lock()
+		r.bytes, r.bytesAt = total, time.Now()
+		r.mu.Unlock()
+		s.Bytes = total
 	}
 	return s
 }
@@ -273,6 +289,7 @@ func startSegmentWith(o Options, origin, t0 int64, sysAudio *track, args func(t0
 		}
 		return nil, err
 	}
+	s.releaseBoost = boostCaptureProcess(cmd.Process.Pid)
 	if opened != nil {
 		if err := opened(); err != nil {
 			listener.Close()
@@ -309,6 +326,9 @@ func (s *segment) end() {
 		close(s.quit)
 		if s.onStop != nil {
 			s.onStop()
+		}
+		if s.releaseBoost != nil {
+			s.releaseBoost()
 		}
 	})
 	s.audio.Wait()

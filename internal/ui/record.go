@@ -429,7 +429,7 @@ func (a *App) startRecordingOn(d capture.Display, region image.Rectangle, done f
 			}
 			r.rec = rec
 			a.liveFollow()
-			if recRegion := rec.Options().Region; recRegion != region || a.over.frame == nil && !recRegion.Empty() {
+			if recRegion := rec.Options().Region; recRegion != region || !a.over.hasRegionFrame() && !recRegion.Empty() {
 				a.showRegionFrame(d, recRegion)
 			}
 			if s.HideWindow {
@@ -457,6 +457,7 @@ func (a *App) pauseRecording(pause bool, done func(error)) {
 		return
 	}
 	r.busy = true
+	a.mainDirty = true
 	a.background(func(context.Context) {
 		var err error
 		if pause {
@@ -488,6 +489,7 @@ func (a *App) stopRecording(done func(path string, err error)) {
 		return
 	}
 	r.stopping, r.ask = true, askNothing
+	a.mainDirty = true
 	a.liveFollow() // the stream goes black, and on
 	failure := rec.Err()
 	// The joining goes on while the app closes, so it does not use the app's lifetime.
@@ -541,6 +543,7 @@ func (a *App) askDiscard(where discardAsk) {
 	r := &a.rec
 	if r.rec != nil && !r.stopping {
 		r.ask = where
+		a.mainDirty = true
 	}
 }
 
@@ -553,6 +556,7 @@ func (a *App) discardRecording() {
 		return
 	}
 	r.stopping, r.discarding = true, true
+	a.mainDirty = true
 	a.liveFollow() // the stream goes black, and on
 	a.background(func(context.Context) {
 		err := rec.Discard()
@@ -661,7 +665,17 @@ func (a *App) Tick(in Input) time.Duration {
 	if sd := a.over.draw; sd != nil && (sd.wait > 0 || sd.again) {
 		return max(min(sd.wait, 250*time.Millisecond), redrawNow) // a hint on the drawing's panel, or its options wrapped
 	}
-	if a.recording() || a.streaming() || a.cameraSettling() || a.over.bar != nil || a.over.pick != nil || a.over.draw != nil || a.over.notice != nil {
+	if a.over.pick != nil {
+		return 0 // picker wakes immediately on mouse/keyboard events; no polling timer needed while idle
+	}
+	if a.over.bar != nil && a.rec.rec != nil && !a.rec.stopping {
+		o := a.rec.rec.Options()
+		if o.SystemAudio || o.Microphone {
+			return 150 * time.Millisecond
+		}
+		return 500 * time.Millisecond
+	}
+	if a.recording() || a.streaming() || a.cameraSettling() || a.over.bar != nil || a.over.draw != nil || a.over.notice != nil {
 		return 250 * time.Millisecond
 	}
 	return 0
@@ -846,12 +860,15 @@ func (a *App) screenshotRegion(to shotTarget) {
 	r.shooting = true
 	cachedDisplays := slices.Clone(r.displays)
 	a.background(func(ctx context.Context) {
-		displays, derr := capture.Displays()
-		if derr != nil || len(displays) == 0 {
-			displays = cachedDisplays
+		displays := cachedDisplays
+		if !capture.DisplaysMatch(cachedDisplays) {
+			if fresh, derr := capture.Displays(); derr == nil && len(fresh) > 0 {
+				displays = fresh
+			}
 		}
 		var (
 			imgs    []*image.RGBA
+			dimImgs []*image.RGBA
 			grabErr error
 			windows []capture.WindowRect
 			wg      sync.WaitGroup
@@ -859,7 +876,7 @@ func (a *App) screenshotRegion(to shotTarget) {
 		wg.Add(2)
 		go func() {
 			defer wg.Done()
-			imgs, grabErr = capture.GrabDisplays(ctx, displays, s.Cursor, hide)
+			imgs, dimImgs, grabErr = capture.GrabDisplaysWithDimmed(ctx, displays, s.Cursor, hide)
 		}()
 		go func() {
 			defer wg.Done()
@@ -875,7 +892,16 @@ func (a *App) screenshotRegion(to shotTarget) {
 					snaps[d.Key()] = imgs[i]
 				}
 			}
-			dimmed = dimSnapshots(snaps)
+			if len(dimImgs) == len(displays) {
+				dimmed = make(map[string]*image.RGBA, len(displays))
+				for i, d := range displays {
+					if dimImgs[i] != nil {
+						dimmed[d.Key()] = dimImgs[i]
+					}
+				}
+			} else {
+				dimmed = dimSnapshots(snaps)
+			}
 		}
 		a.post(func() {
 			if hide {
@@ -937,11 +963,13 @@ func (a *App) finishFrozenScreenshot(d capture.Display, snap *image.RGBA, region
 		}
 		path = a.datedPath(dir, a.u.t("Screenshot %s"), ".png", time.Now())
 	}
-	img := capture.CropDisplay(d, snap, region)
 	r.shooting = true
 	a.background(func(ctx context.Context) {
+		img := capture.CropDisplay(d, snap, region)
 		var err error
-		if to != shotClipboard {
+		if img == nil {
+			err = errors.New("empty screenshot region")
+		} else if to != shotClipboard {
 			err = capture.WritePNG(path, img, false)
 		} else {
 			err = cb.SetClipboardImage(img)

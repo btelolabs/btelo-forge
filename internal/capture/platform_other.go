@@ -16,6 +16,9 @@ func CheckSystem() error { return ErrUnsupported }
 // Displays lists the screens that can be recorded.
 func Displays() ([]Display, error) { return nil, ErrUnsupported }
 
+// DisplaysMatch reports whether cached displays still match the attached monitors.
+func DisplaysMatch(_ []Display) bool { return false }
+
 // Microphones lists the recording devices.
 func Microphones() ([]AudioDevice, error) { return nil, ErrUnsupported }
 
@@ -33,6 +36,10 @@ func grabScreen(d Display, area image.Rectangle, cursor, flush bool) (*image.RGB
 
 func grabDisplays(context.Context, []Display, bool, bool) ([]*image.RGBA, error) {
 	return nil, ErrUnsupported
+}
+
+func grabDisplaysWithDim(context.Context, []Display, bool, bool) ([]*image.RGBA, []*image.RGBA, error) {
+	return nil, nil, ErrUnsupported
 }
 
 func platformEncoders() []Encoder {

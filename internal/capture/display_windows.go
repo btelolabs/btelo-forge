@@ -1,6 +1,7 @@
 package capture
 
 import (
+	"image"
 	"runtime"
 	"syscall"
 	"unsafe"
@@ -14,6 +15,7 @@ var (
 	queryConfig       = user32.NewProc("QueryDisplayConfig")
 	configDeviceInfo  = user32.NewProc("DisplayConfigGetDeviceInfo")
 	displaySettings   = user32.NewProc("EnumDisplaySettingsW")
+	getSystemMetrics  = user32.NewProc("GetSystemMetrics")
 )
 
 var iidFactory1 = guid{0x770aae78, 0xf26f, 0x4dba, [8]byte{0xa8, 0x29, 0x25, 0x3c, 0x83, 0xd1, 0xb3, 0x87}}
@@ -99,6 +101,44 @@ func Displays() ([]Display, error) {
 		return nil, ErrNoDisplay
 	}
 	return list, nil
+}
+
+// DisplaysMatch quickly checks whether cached displays still match the active Windows virtual desktop
+// (monitor count and bounding geometry) so screenshots can skip DXGI factory enumeration on the hot path.
+func DisplaysMatch(cached []Display) bool {
+	if len(cached) == 0 {
+		return false
+	}
+	const perMonitorV2 = ^uintptr(3)
+	if prev, _, _ := setThreadDpiContext.Call(perMonitorV2); prev != 0 {
+		defer setThreadDpiContext.Call(prev)
+	}
+	const (
+		smXVirtualScreen  = 76
+		smYVirtualScreen  = 77
+		smCXVirtualScreen = 78
+		smCYVirtualScreen = 79
+		smCMonitors       = 80
+	)
+	metric := func(id uintptr) int {
+		r, _, _ := getSystemMetrics.Call(id)
+		return int(int32(r))
+	}
+	if metric(smCMonitors) != len(cached) {
+		return false
+	}
+	vx, vy, vw, vh := metric(smXVirtualScreen), metric(smYVirtualScreen), metric(smCXVirtualScreen), metric(smCYVirtualScreen)
+	if vw <= 0 || vh <= 0 {
+		return false
+	}
+	var union image.Rectangle
+	for _, d := range cached {
+		if d.Width <= 0 || d.Height <= 0 {
+			return false
+		}
+		union = union.Union(image.Rect(d.X, d.Y, d.X+d.Width, d.Y+d.Height))
+	}
+	return union == image.Rect(vx, vy, vx+vw, vy+vh)
 }
 
 // displayMode is a display's position on the desktop and size, in pixels, from its current mode.

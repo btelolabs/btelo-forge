@@ -5,6 +5,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -118,6 +119,44 @@ func TestThePlayersEditButtonEditsFromThePictureWatched(t *testing.T) {
 	}
 	x.settle(30 * time.Second)
 	x.shot("player-edited")
+}
+
+// One-click buttons (and Ctrl+C / Ctrl+Shift+C) copy the video file itself or its path to the clipboard.
+func TestThePlayerCopiesTheVideoOrItsPath(t *testing.T) {
+	x := newHarness(t)
+	a := x.a
+	path := clipFile(t, x.mediaDir(), "share.mp4", "testsrc2=size=640x360", "4")
+	m := x.playing(path)
+	x.key(keySpace, false)
+	x.frame(Input{})
+
+	x.click(x.buttonRect("movie/copy"))
+	if !slices.Equal(x.h.ops().copied, []string{path}) || !slices.Equal(a.fm.clip.paths, []string{path}) {
+		t.Fatalf("Copy video put files %v, internal clip %v", x.h.ops().copied, a.fm.clip.paths)
+	}
+	if m.copied != movieCopiedFile || len(a.toasts) == 0 {
+		t.Fatalf("Copy video feedback: copied=%d, toasts=%d", m.copied, len(a.toasts))
+	}
+
+	x.click(x.buttonRect("movie/copy-path"))
+	if x.h.clip != path {
+		t.Fatalf("Copy path put %q, want %q", x.h.clip, path)
+	}
+	if m.copied != movieCopiedPath {
+		t.Fatalf("Copy path feedback: copied=%d", m.copied)
+	}
+
+	// Shortcuts do the same.
+	x.h.ops().copied = nil
+	x.h.clip = ""
+	x.key('C', true)
+	if !slices.Equal(x.h.ops().copied, []string{path}) {
+		t.Fatalf("Ctrl+C put files %v", x.h.ops().copied)
+	}
+	x.frame(Input{Keys: []Key{{Code: 'C', Ctrl: true, Shift: true}}})
+	if x.h.clip != path {
+		t.Fatalf("Ctrl+Shift+C put %q, want %q", x.h.clip, path)
+	}
 }
 
 // buttonRect finds the control id on the player's bar, from the right, by pointing along the bar until its hint

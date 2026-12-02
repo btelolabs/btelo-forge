@@ -142,9 +142,20 @@ func drawCursorOn(memDC uintptr, sx, sy, w, h int) {
 	drawIconEx.Call(memDC, uintptr(cx), uintptr(cy), ci.Cursor, 0, 0, 0, 0, diNormal)
 }
 
-// grabDisplays captures all displays in one DWM flush + one desktop DC acquisition, converting BGRA→RGBA in parallel
-// across displays for instant multi-monitor freeze-frame screenshots.
+// grabDisplays captures all displays in one DWM flush + one desktop DC acquisition, pipelining BGRA→RGBA conversion
+// per display while subsequent displays BitBlt.
 func grabDisplays(ctx context.Context, displays []Display, cursor, flush bool) ([]*image.RGBA, error) {
+	snaps, _, err := grabDisplaysPipeline(ctx, displays, cursor, flush, false)
+	return snaps, err
+}
+
+// grabDisplaysWithDim captures all displays and produces both full-brightness and pre-dimmed RGBA images in a single
+// fused pass over each display's DIBSection, pipelined with BitBlt across displays.
+func grabDisplaysWithDim(ctx context.Context, displays []Display, cursor, flush bool) ([]*image.RGBA, []*image.RGBA, error) {
+	return grabDisplaysPipeline(ctx, displays, cursor, flush, true)
+}
+
+func grabDisplaysPipeline(ctx context.Context, displays []Display, cursor, flush, withDim bool) ([]*image.RGBA, []*image.RGBA, error) {
 	const perMonitorV2 = ^uintptr(3)
 	if prev, _, _ := setThreadDpiContext.Call(perMonitorV2); prev != 0 {
 		defer setThreadDpiContext.Call(prev)
@@ -159,11 +170,11 @@ func grabDisplays(ctx context.Context, displays []Display, cursor, flush bool) (
 		for i, d := range displays {
 			img, err := GrabScreenshot(ctx, d, image.Rectangle{}, cursor, false)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			out[i] = img
 		}
-		return out, nil
+		return out, nil, nil
 	}
 	defer releaseDC.Call(0, screenDC)
 
@@ -175,7 +186,9 @@ func grabDisplays(ctx context.Context, displays []Display, cursor, flush bool) (
 		w, h  int
 	}
 	raw := make([]grabbed, len(displays))
+	var wg sync.WaitGroup
 	defer func() {
+		wg.Wait()
 		for _, g := range raw {
 			if g.memDC != 0 {
 				if g.old != 0 {
@@ -189,46 +202,58 @@ func grabDisplays(ctx context.Context, displays []Display, cursor, flush bool) (
 		}
 	}()
 
+	out := make([]*image.RGBA, len(displays))
+	var dimmed []*image.RGBA
+	if withDim {
+		dimmed = make([]*image.RGBA, len(displays))
+	}
+
 	const srccopy = 0x00CC0020
 	for i, d := range displays {
 		w, h := d.Width, d.Height
 		if w <= 0 || h <= 0 {
-			return nil, errors.New("empty display bounds")
+			return nil, nil, errors.New("empty display bounds")
 		}
 		memDC, _, _ := createCompatibleDC.Call(0)
 		if memDC == 0 {
-			return nil, errors.New("CreateCompatibleDC failed")
+			return nil, nil, errors.New("CreateCompatibleDC failed")
 		}
 		bmi := bitmapInfoHeader{Size: 40, Width: int32(w), Height: -int32(h), Planes: 1, BitCount: 32}
 		var bits unsafe.Pointer
 		bmp, _, err := createDIBSection.Call(memDC, uintptr(unsafe.Pointer(&bmi)), 0, uintptr(unsafe.Pointer(&bits)), 0, 0)
 		if bmp == 0 || bits == nil {
 			deleteDC.Call(memDC)
-			return nil, fmt.Errorf("CreateDIBSection: %w", err)
+			return nil, nil, fmt.Errorf("CreateDIBSection: %w", err)
 		}
 		old, _, _ := selectObject.Call(memDC, bmp)
-		raw[i] = grabbed{memDC: memDC, bmp: bmp, old: old, bits: unsafe.Slice((*byte)(bits), w*h*4), w: w, h: h}
+		g := grabbed{memDC: memDC, bmp: bmp, old: old, bits: unsafe.Slice((*byte)(bits), w*h*4), w: w, h: h}
+		raw[i] = g
 		if r, _, err := bitBlt.Call(memDC, 0, 0, uintptr(w), uintptr(h), screenDC, uintptr(d.X), uintptr(d.Y), srccopy); r == 0 {
-			return nil, fmt.Errorf("BitBlt: %w", err)
+			return nil, nil, fmt.Errorf("BitBlt: %w", err)
 		}
 		if cursor {
 			drawCursorOn(memDC, d.X, d.Y, w, h)
 		}
-	}
-	gdiFlush.Call()
+		gdiFlush.Call()
 
-	out := make([]*image.RGBA, len(displays))
-	var wg sync.WaitGroup
-	for i := range raw {
-		g := raw[i]
+		// Start CPU conversion immediately so it overlaps with the next display's BitBlt.
 		img := image.NewRGBA(image.Rect(0, 0, g.w, g.h))
 		out[i] = img
+		var dimImg *image.RGBA
+		if withDim {
+			dimImg = image.NewRGBA(image.Rect(0, 0, g.w, g.h))
+			dimmed[i] = dimImg
+		}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			bgraToRGBA(img.Pix, g.bits)
+			if dimImg != nil {
+				bgraToRGBAAndDim(img.Pix, dimImg.Pix, g.bits)
+			} else {
+				bgraToRGBA(img.Pix, g.bits)
+			}
 		}()
 	}
 	wg.Wait()
-	return out, nil
+	return out, dimmed, nil
 }
