@@ -71,6 +71,7 @@ type App struct {
 	speech          speechPanel
 	ai              aiState
 	mail            mailState
+	look            lookupState // translating words on the screen
 	orb             orbState
 	export          *exportJob
 	last            lastExport
@@ -199,6 +200,7 @@ func New(host Host, fonts gfx.Fonts, cacheDir, stateDir string) *App {
 	a.hotkeys.capturing = -1
 	a.keysDomain = domainRecording // the Hotkeys page opens on its first tab, the system-wide hotkeys
 	a.applyHotkeys()
+	a.lookupApply()
 	a.refreshFileTypes()
 	a.knownDrives() // read before the first file manager needs them
 	a.pumpFacts()
@@ -294,6 +296,8 @@ func (a *App) Frame(in Input, c *gfx.Canvas, scale float32) (next time.Duration)
 			a.drawAITab(l.body)
 		case a.mailTab:
 			a.drawMailTab(l.body)
+		case a.lookupTab:
+			a.drawLookupTab(l.body)
 		case a.movie != nil:
 			a.drawMovie(l.body)
 		case a.p == nil && a.editing:
@@ -563,6 +567,7 @@ func (a *App) Close() {
 	}
 	a.subtitles.cancel()
 	a.speech.close()
+	a.lookupClose()
 	a.ai.close()
 	a.mail.close()
 	for _, d := range a.docs {

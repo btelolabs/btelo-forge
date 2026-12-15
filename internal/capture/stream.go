@@ -326,13 +326,15 @@ func (s *Streamer) Stop() error {
 	}
 	s.stopped = true
 	f, seg := s.feed, s.seg
-	s.feed = nil
+	s.feed = nil // so that feedEnded starts no other while it ends
 	s.mu.Unlock()
+	// The encoder finishes first, on the picture shown: a feed that ends takes its picture off the canvas, and ending
+	// one can take half a second, which would end the stream in black.
+	seg.stop()
+	s.pacing.Wait()
 	if f != nil {
 		f.stop()
 	}
-	seg.stop()
-	s.pacing.Wait()
 	s.relay.close()
 	return nil
 }

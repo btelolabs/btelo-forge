@@ -28,7 +28,11 @@ type guid struct {
 // object is a COM interface pointer: its first word points at the method table.
 type object struct{ vtbl *[32]uintptr }
 
-// call invokes method i of o, whose first argument is o itself, and returns the HRESULT.
+// call invokes method i of o, whose first argument is o itself, and returns the HRESULT. A pointer passed as an
+// argument must be converted to uintptr in the call itself, so that what it points at is kept in place until the
+// call returns: without the directive below, an out value can stay on the stack and move before the method writes it.
+//
+//go:uintptrescapes
 func (o *object) call(i int, args ...uintptr) uintptr {
 	r, _, _ := syscall.SyscallN(o.vtbl[i], append([]uintptr{uintptr(unsafe.Pointer(o))}, args...)...)
 	return r

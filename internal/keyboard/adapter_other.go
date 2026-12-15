@@ -12,5 +12,6 @@ func (noAdapter) Stop()                               {}
 func (noAdapter) Send([]Stroke) error                 { return ErrUnsupported }
 func (noAdapter) Type(string) error                   { return ErrUnsupported }
 func (noAdapter) Open(string, string) error           { return ErrUnsupported }
+func (noAdapter) Run(Script, string) error            { return ErrUnsupported }
 func (noAdapter) KeyDown(uint16) bool                 { return false }
 func (noAdapter) CanRemap(uint16) bool                { return true }

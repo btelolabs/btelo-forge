@@ -677,6 +677,116 @@ func TestDeletingARecordingFromTheBar(t *testing.T) {
 	}
 }
 
+// While recording, the drawing's panel is never under the recording's bar: it starts below it, keeps clear of it when
+// either is dragged onto the other, and goes back to its own place once the recording ends.
+func TestTheDrawingPanelKeepsClearOfTheRecordingBar(t *testing.T) {
+	x := overlayHarness(t)
+	a, h := x.a, x.h
+	bar := recordingBar(t, x)
+	d := a.rec.rec.Options().Display
+	screen := displayBounds(d)
+	h.pointer = screen.Min.Add(image.Pt(1, 1))
+	a.Tick(Input{Hotkeys: []int{hotkeyDraw}})
+	sd := a.over.draw
+	if sd == nil || sd.d.Key() != d.Key() {
+		t.Fatal("the draw hotkey did not start drawing on the recorded display")
+	}
+	var panel *fakeOverlay
+	for _, o := range h.open() {
+		if o.opts.Excluded && !o.opts.ClickThrough && o.bounds == screen {
+			panel = o
+		}
+	}
+	if panel == nil {
+		t.Fatal("no panel")
+	}
+	frames := func(n int) {
+		for range n {
+			x.frame(Input{})
+		}
+	}
+	gap := float32(8)
+	clear := func(when string) gfx.Rect {
+		t.Helper()
+		frames(3)
+		b := bar.bounds.Sub(screen.Min)
+		keep := image.Rect(b.Min.X-int(gap), b.Min.Y-int(gap), b.Max.X+int(gap), b.Max.Y+int(gap))
+		p := sd.area
+		if !keep.Intersect(image.Rect(int(p.X), int(p.Y), int(p.Right()), int(p.Bottom()))).Empty() {
+			t.Fatalf("%s: the panel %v is within %v of the bar %v", when, p, gap, b)
+		}
+		if p.X < 0 || p.Y < 0 || p.Right() > float32(d.Width) || p.Bottom() > float32(d.Height) {
+			t.Fatalf("%s: the panel %v is off its display", when, p)
+		}
+		if !anythingIn(panel.shown, image.Rect(int(p.X), int(p.Y), int(p.Right()), int(p.Bottom()))) || anythingIn(panel.shown, b) {
+			t.Fatalf("%s: the panel is not drawn where it is, or is drawn under the bar", when)
+		}
+		return p
+	}
+	// At first, in the same corner below the bar, as wide as ever and as tall as the display allows.
+	p := clear("at first")
+	home := screenPanelAt(d)
+	if b := bar.bounds.Sub(screen.Min); p.X != home.X || p.Y < float32(b.Max.Y) || p.W != home.W || p.H < home.H/2 {
+		t.Errorf("at first the panel is at %v, the bar at %v", p, b)
+	}
+	x.shotOverlay(panel, "overlay-screen-panel-recording")
+	// The bar dragged away, the panel goes back to its corner.
+	bar.drag(15, barHeight/2, 15-float32(d.Width)/2, barHeight/2+200)
+	frames(10)
+	if p = clear("the bar dragged away"); p != home {
+		t.Errorf("with the bar away the panel is at %v, not %v", p, home)
+	}
+	// The panel dragged onto the bar steps out of its way.
+	b := bar.bounds.Sub(screen.Min)
+	gx, gy := p.X+(8+7)*screenPanelScale, screenRowY(p)
+	panel.drag(gx, gy, gx+float32(b.Min.X)+20-p.X, gy+float32(b.Min.Y)+10-p.Y)
+	frames(10)
+	if !sd.placed {
+		t.Fatal("the panel was not dragged")
+	}
+	clear("the panel dragged onto the bar")
+	// The bar dragged back onto the panel, the panel steps aside again.
+	b = bar.bounds.Sub(screen.Min)
+	bar.drag(15, barHeight/2, 15+float32(sd.at.X-b.Min.X)+40, barHeight/2+float32(sd.at.Y-b.Min.Y)+40)
+	frames(10)
+	clear("the bar dragged onto the panel")
+	// Once the recording ends the panel is where it was dragged.
+	a.stopRecording(nil)
+	x.pump(time.Minute, func() bool { return a.rec.rec == nil && a.over.bar == nil })
+	frames(3)
+	at := gfx.Rect{X: float32(sd.at.X), Y: float32(sd.at.Y)} // kept within the display, as ever
+	at.X, at.Y = min(max(at.X, 0), float32(d.Width)-sd.area.W), min(max(at.Y, 0), float32(d.Height)-sd.area.H)
+	if sd.area.X != at.X || sd.area.Y != at.Y || sd.area.H != home.H {
+		t.Errorf("after the recording the panel is at %v, dragged to %v", sd.area, at)
+	}
+	a.closeScreenDraw()
+}
+
+// clearOf moves a rectangle the least it can out of an obstacle's way, within an area.
+func TestClearOf(t *testing.T) {
+	area := gfx.Rect{W: 1000, H: 800}
+	bar := gfx.Rect{X: 700, Y: 20, W: 250, H: 50}
+	for _, c := range []struct {
+		name    string
+		r, want gfx.Rect
+	}{
+		{"apart", gfx.Rect{X: 10, Y: 10, W: 300, H: 600}, gfx.Rect{X: 10, Y: 10, W: 300, H: 600}},
+		{"below, shorter", gfx.Rect{X: 690, Y: 10, W: 300, H: 780}, gfx.Rect{X: 690, Y: 78, W: 300, H: 722}},
+		{"below", gfx.Rect{X: 690, Y: 10, W: 300, H: 50}, gfx.Rect{X: 690, Y: 78, W: 300, H: 50}},
+		{"above", gfx.Rect{X: 600, Y: 15, W: 300, H: 5}, gfx.Rect{X: 600, Y: 7, W: 300, H: 5}},
+		{"left", gfx.Rect{X: 650, Y: 0, W: 100, H: 790}, gfx.Rect{X: 592, Y: 0, W: 100, H: 790}},
+	} {
+		if got := clearOf(c.r, bar, area, 8, c.r.H/2); got != c.want {
+			t.Errorf("%s: %v, want %v", c.name, got, c.want)
+		}
+	}
+	// Where nothing fits, it stays.
+	full := gfx.Rect{W: 1000, H: 800}
+	if got := clearOf(full, bar, area, 8, 800); got != full {
+		t.Errorf("nothing fits, yet it moved to %v", got)
+	}
+}
+
 func TestDeletingARecordingFromTheWindow(t *testing.T) {
 	x := recordingHarness(t)
 	a := x.a

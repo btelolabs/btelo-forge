@@ -38,11 +38,14 @@ const (
 	hotkeyScreenshotPath        // take a screenshot into the pictures folder and copy its path
 	hotkeyRecord                // start or stop recording
 	hotkeyPause
+	hotkeyLookup      // translate words on the screen, or stop
+	hotkeyLookupSpeak // say the word looked up aloud
 	hotkeyCount
 )
 
 var hotkeyNames = msgs("Show or hide this window", "Draw on the screen", "Take a screenshot onto the clipboard",
-	"Take a screenshot into the pictures folder", "Take a screenshot and copy its path", "Start or stop recording", "Pause or resume recording")
+	"Take a screenshot into the pictures folder", "Take a screenshot and copy its path", "Start or stop recording", "Pause or resume recording",
+	"Translate on screen, or stop", "Say the word looked up aloud")
 
 // hotkeySettings are the hotkeys the user chose, kept between runs. The clipboard screenshot keeps the name the one
 // screenshot hotkey had, so the combination chosen for it carries over.
@@ -54,10 +57,12 @@ type hotkeySettings struct {
 	ScreenshotPath Hotkey `json:"screenshotPath"`
 	Record         Hotkey `json:"record"`
 	Pause          Hotkey `json:"pause"`
+	Lookup         Hotkey `json:"lookup"`
+	LookupSpeak    Hotkey `json:"lookupSpeak"`
 }
 
 func (h *hotkeySettings) list() [hotkeyCount]*Hotkey {
-	return [hotkeyCount]*Hotkey{&h.Window, &h.Draw, &h.Screenshot, &h.ScreenshotFile, &h.ScreenshotPath, &h.Record, &h.Pause}
+	return [hotkeyCount]*Hotkey{&h.Window, &h.Draw, &h.Screenshot, &h.ScreenshotFile, &h.ScreenshotPath, &h.Record, &h.Pause, &h.Lookup, &h.LookupSpeak}
 }
 
 // hotkeyState is what registering the hotkeys found, and the one being chosen in Settings.
@@ -179,6 +184,10 @@ func (a *App) handleHotkeys(pressed []int) {
 			a.toggleScreenDraw()
 		case hotkeyWindow:
 			a.toggleWindow()
+		case hotkeyLookup:
+			a.lookupToggle()
+		case hotkeyLookupSpeak:
+			a.lookupSayShown()
 		}
 	}
 }
@@ -231,52 +240,8 @@ func (a *App) settingsRecordingHotkeys(r gfx.Rect) {
 	h := &a.hotkeys
 	y := a.paragraph(r.X, r.Y, r.W, u.t("These keys work everywhere, also while another program is in front or this window is minimized. Click one, then press the new combination."), 12.5, colDim)
 	y += u.px(14)
-	keys := a.settings.Hotkeys.list()
 	for i, name := range hotkeyNames {
-		u.label(u.face(13), rectAt(r.X, y, u.px(220), u.px(34)), u.t(name), colText, 0)
-		box := rectAt(r.X+u.px(230), y, u.px(220), u.px(34))
-		id := fmt.Sprintf("settings/hotkey/%d", i)
-		capturing := h.capturing == i
-		bg, fg, text := colSurface, colText, keys[i].String()
-		switch {
-		case capturing:
-			bg, fg, text = gfx.Mix(colSurface, colAccent, 0.25), colAccentHi, u.t("Press the keys… (Esc cancels)")
-		case text == "":
-			fg, text = colFaint, u.t("None")
-		}
-		if u.hover(id, box) {
-			u.cursor = CursorHand
-			if !capturing {
-				bg = colSurfaceHi
-			}
-		}
-		u.c.Fill(box, bg)
-		if capturing {
-			u.c.Outline(box, u.px(1.5), colAccent)
-		} else if !isDarkTheme() {
-			u.c.Outline(box, max(1, u.px(1)), colBorder)
-		}
-		u.label(u.bold(12.5), box.Inset(u.px(12)), text, fg, 0.5)
-		if u.clicked(id, box) && !capturing {
-			h.capturing, h.refused = i, ""
-			a.applyHotkeys()
-		}
-		if keys[i].Key != 0 && u.button(id+"/clear", rectAt(box.Right()+u.px(8), y+u.px(2), u.px(90), u.px(30)), "", u.t("Clear"), ghost, !capturing) {
-			*keys[i] = Hotkey{}
-			a.saveSettings()
-			a.applyHotkeys()
-		}
-		y += u.px(40)
-		var note string
-		switch {
-		case capturing && h.refused != "":
-			note = h.refused
-		case h.errs[i] != nil:
-			note = u.t("Another program has taken this combination; choose another")
-		}
-		if note != "" {
-			y = a.paragraph(box.X, y-u.px(2), r.W-(box.X-r.X), note, 11.5, colWarning) + u.px(6)
-		}
+		y = a.hotkeyRow(fmt.Sprintf("settings/hotkey/%d", i), i, u.t(name), r.X, y, u.px(220), u.px(220), r.W)
 	}
 	y += u.px(10)
 	if u.button("settings/hotkeys/reset", rectAt(r.X, y, u.px(160), u.px(32)), "", u.t("Restore the defaults"), plain, h.capturing < 0) {
@@ -287,6 +252,60 @@ func (a *App) settingsRecordingHotkeys(r gfx.Rect) {
 	if h.capturing >= 0 {
 		a.captureHotkey()
 	}
+}
+
+// hotkeyRow is a system-wide hotkey's row, at x, y and w wide: its name labelW wide, then its keys boxW wide,
+// which a click lets the next key press choose, and a button to clear them, with a note under them when the
+// combination was refused or another program has it. It returns the y under it. The page showing it calls
+// captureHotkey while a hotkey is being chosen.
+func (a *App) hotkeyRow(id string, i int, name string, x, y, labelW, boxW, w float32) float32 {
+	u := &a.u
+	h := &a.hotkeys
+	keys := a.settings.Hotkeys.list()
+	u.label(u.face(13), rectAt(x, y, labelW, u.px(34)), name, colText, 0)
+	box := rectAt(x+labelW+u.px(10), y, boxW, u.px(34))
+	capturing := h.capturing == i
+	bg, fg, text := colSurface, colText, keys[i].String()
+	switch {
+	case capturing:
+		bg, fg, text = gfx.Mix(colSurface, colAccent, 0.25), colAccentHi, u.t("Press the keys… (Esc cancels)")
+	case text == "":
+		fg, text = colFaint, u.t("None")
+	}
+	if u.hover(id, box) {
+		u.cursor = CursorHand
+		if !capturing {
+			bg = colSurfaceHi
+		}
+	}
+	u.c.Fill(box, bg)
+	if capturing {
+		u.c.Outline(box, u.px(1.5), colAccent)
+	} else if !isDarkTheme() {
+		u.c.Outline(box, max(1, u.px(1)), colBorder)
+	}
+	u.label(u.bold(12.5), box.Inset(u.px(12)), text, fg, 0.5)
+	if u.clicked(id, box) && !capturing {
+		h.capturing, h.refused = i, ""
+		a.applyHotkeys()
+	}
+	if keys[i].Key != 0 && u.button(id+"/clear", rectAt(box.Right()+u.px(8), y+u.px(2), u.px(90), u.px(30)), "", u.t("Clear"), ghost, !capturing) {
+		*keys[i] = Hotkey{}
+		a.saveSettings()
+		a.applyHotkeys()
+	}
+	y += u.px(40)
+	var note string
+	switch {
+	case capturing && h.refused != "":
+		note = h.refused
+	case h.errs[i] != nil:
+		note = u.t("Another program has taken this combination; choose another")
+	}
+	if note != "" {
+		y = a.paragraph(box.X, y-u.px(2), w-(box.X-x), note, 11.5, colWarning) + u.px(6)
+	}
+	return y
 }
 
 // captureHotkey takes the next key press as the hotkey being chosen.

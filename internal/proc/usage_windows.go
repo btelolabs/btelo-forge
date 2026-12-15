@@ -73,7 +73,8 @@ func (m *Meter) Sample(pids ...int) map[int]Usage {
 				continue
 			}
 			var created, exited, kernel, user windows.Filetime
-			if windows.GetProcessTimes(h, &created, &exited, &kernel, &user) == nil {
+			// A program that ended can still be opened while anything holds a handle to it; its exit time says it ended.
+			if windows.GetProcessTimes(h, &created, &exited, &kernel, &user) == nil && exited.HighDateTime|exited.LowDateTime == 0 {
 				found = true
 				alive[pid] = true
 				used := uint64(kernel.HighDateTime)<<32 | uint64(kernel.LowDateTime)

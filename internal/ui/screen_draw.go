@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"math"
 	"slices"
 	"time"
 
@@ -415,7 +416,9 @@ func (a *App) screenFrame(sd *screenDraw, in Input) screenAction {
 	return act
 }
 
-// placePanel is where the panel is on its display: in its top right corner until it is dragged.
+// placePanel is where the panel is on its display: in its top right corner until it is dragged, and never under the
+// recording's bar, which sits in the same corner: the panel steps out of its way, below it at first, and comes back
+// to its own place once the bar is gone or dragged elsewhere.
 func (a *App) placePanel(sd *screenDraw) gfx.Rect {
 	u := &a.u
 	dw, dh := float32(sd.d.Width), float32(sd.d.Height)
@@ -426,8 +429,59 @@ func (a *App) placePanel(sd *screenDraw) gfx.Rect {
 	}
 	r.X = min(max(float32(sd.at.X), 0), dw-r.W)
 	r.Y = min(max(float32(sd.at.Y), 0), dh-r.H)
+	if bar, ok := a.recordBarOn(sd.d); ok {
+		r = clearOf(r, bar, gfx.Rect{W: dw, H: dh}, u.px(8), r.H/2)
+	}
+	if r != sd.area {
+		sd.again = true // drawn again where it now is
+	}
 	sd.area = r
 	return r
+}
+
+// recordBarOn is where the recording's bar is on display d, in the display's pixels, while it is there.
+func (a *App) recordBarOn(d capture.Display) (gfx.Rect, bool) {
+	tb := a.over.bar
+	if tb == nil || tb.s == nil || tb.s.o.Closed() {
+		return gfx.Rect{}, false
+	}
+	screen := displayBounds(d)
+	b := tb.s.o.Bounds().Intersect(screen)
+	if b.Empty() {
+		return gfx.Rect{}, false
+	}
+	b = b.Sub(screen.Min)
+	return gfx.Rect{X: float32(b.Min.X), Y: float32(b.Min.Y), W: float32(b.Dx()), H: float32(b.Dy())}, true
+}
+
+// clearOf moves r the least it can so that it keeps gap from obstacle, staying within area: below the obstacle, above
+// it, left or right of it. Below or above, r may grow shorter, down to minH, to fit. Where none of these fits, r stays
+// as it is.
+func clearOf(r, obstacle, area gfx.Rect, gap, minH float32) gfx.Rect {
+	keep := gfx.Rect{X: obstacle.X - gap, Y: obstacle.Y - gap, W: obstacle.W + 2*gap, H: obstacle.H + 2*gap}
+	if r.X >= keep.Right() || keep.X >= r.Right() || r.Y >= keep.Bottom() || keep.Y >= r.Bottom() {
+		return r
+	}
+	below := r
+	below.Y = keep.Bottom()
+	below.H = min(r.H, area.Bottom()-below.Y)
+	above := r
+	above.H = min(r.H, keep.Y-area.Y)
+	above.Y = keep.Y - above.H
+	left, right := r, r
+	left.X = keep.X - r.W
+	right.X = keep.Right()
+	best, cost := r, float32(math.Inf(1))
+	for _, c := range []gfx.Rect{below, above, left, right} {
+		if c.H < minH || c.X < area.X || c.Y < area.Y || c.Right() > area.Right() || c.Bottom() > area.Bottom() {
+			continue
+		}
+		// The distance moved, and what was given up of the height.
+		if d := abs32(c.X-r.X) + abs32(c.Y-r.Y) + (r.H - c.H); d < cost {
+			best, cost = c, d
+		}
+	}
+	return best
 }
 
 // screenAction is what a click on the panel asks for, done once the panel is drawn.

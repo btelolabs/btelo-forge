@@ -41,11 +41,11 @@ func TestHotkeyNames(t *testing.T) {
 		}
 	}
 	// The defaults number the actions in order, differ from each other and stay usable; the screenshots saved as
-	// files and pausing have none.
+	// files, pausing and saying a word looked up again have none.
 	d := defaultHotkeys()
 	seen := map[Hotkey]bool{}
 	for i, k := range d.list() {
-		if i == hotkeyScreenshotFile || i == hotkeyScreenshotPath || i == hotkeyPause {
+		if i == hotkeyScreenshotFile || i == hotkeyScreenshotPath || i == hotkeyPause || i == hotkeyLookupSpeak {
 			if k.Key != 0 {
 				t.Errorf("default %s for %q, want none", k, hotkeyNames[i])
 			}

@@ -22,6 +22,10 @@ type Adapter interface {
 	Type(text string) error
 	// Open opens a program, file or web address, with arguments for a program.
 	Open(target, args string) error
+	// Run runs code in its language with no window, no input and without taking the focus, and returns when it has
+	// ended: nil for an exit code of 0, otherwise the code and the end of what it wrote as errors. It may take as long
+	// as the code does, so it is not called from handle.
+	Run(script Script, code string) error
 	// KeyDown reports whether a key is down now, as the system sees it. handle calls it, through the engine.
 	KeyDown(vk uint16) bool
 	// CanRemap reports whether the system lets a key be taken as the source of a rule.

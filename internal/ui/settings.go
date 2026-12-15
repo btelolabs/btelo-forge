@@ -53,6 +53,8 @@ type settings struct {
 
 	KeyboardRules bool `json:"keyboardRules,omitempty"` // the user turned the keyboard rules on; nothing else may
 
+	Lookup lookupSettings `json:"lookup"` // translating words on the screen
+
 	SubtitleModel    string `json:"subtitleModel"`
 	SubtitleLanguage string `json:"subtitleLanguage"`
 	SubtitleEngine   string `json:"subtitleEngineId"`

@@ -398,6 +398,8 @@ func openPlan(target, args string) (prog string, argv []string, detached bool) {
 	return "open", cmd, false
 }
 
+func (a *macAdapter) Run(script Script, code string) error { return runScript(script, code) }
+
 func (a *macAdapter) Open(target, args string) error {
 	prog, argv, detached := openPlan(target, args)
 	if detached {

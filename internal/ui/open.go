@@ -134,7 +134,7 @@ func (a *App) dropUpper() bool {
 
 // occupied reports whether the tab holds something, so what is opened next needs a tab of its own.
 func (a *App) occupied() bool {
-	return a.p != nil || a.art != nil || a.opening != "" || a.files != nil || a.board != nil || a.office != nil || a.liveTab || a.keyboardTab || a.mailTab || a.aiTab || a.model != nil || a.movie != nil || a.editing
+	return a.p != nil || a.art != nil || a.opening != "" || a.files != nil || a.board != nil || a.office != nil || a.liveTab || a.keyboardTab || a.mailTab || a.lookupTab || a.aiTab || a.model != nil || a.movie != nil || a.editing
 }
 
 // openVideo probes path in the background. An empty tab opens it, restoring an unfinished edit of the same file;

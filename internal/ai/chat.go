@@ -108,6 +108,13 @@ func (e Endpoint) Chat(ctx context.Context, messages []Message, opt Options, on 
 	if e.Key != "" {
 		req.Header.Set("Authorization", "Bearer "+e.Key)
 	}
+	if e.Local {
+		// llama-server closes the connection after an answer streamed to it, so the next question, sent on that
+		// connection kept for reuse, gets EOF before the server reads it. A question asked again changes nothing on a
+		// model of this computer, so the transport may send it again on a new connection; a key with no value is
+		// not sent.
+		req.Header["Idempotency-Key"] = nil
+	}
 	client := e.Client
 	if client == nil {
 		client = http.DefaultClient

@@ -61,6 +61,7 @@ type doc struct {
 	keyboardTab bool       // the keyboard tool's tab instead of an edit; there is one at most
 	aiTab       bool       // the chat with AI models instead of an edit; there is one at most
 	mailTab     bool       // the mail of the mailboxes bound; there is one at most
+	lookupTab   bool       // translating words on the screen; there is one at most
 	model       *modelDoc  // a 3D tab instead of an edit
 	movie       *movieDoc  // a video played as it is, in the player, instead of an edit
 	// editing makes a tab with no edit yet the video editor, waiting for videos to be added or dropped.
@@ -92,6 +93,8 @@ func (d *doc) title(a *App) string {
 		return a.u.t("Local models")
 	case d.mailTab:
 		return a.u.t("Mail")
+	case d.lookupTab:
+		return a.u.t("Translate on screen")
 	case d.movie != nil:
 		return filepath.Base(d.movie.path)
 	case d.p != nil && d.file != "":
@@ -130,6 +133,8 @@ func (d *doc) glyph() string {
 		return icAI
 	case d.mailTab:
 		return icMail
+	case d.lookupTab:
+		return icTranslate
 	case d.movie != nil:
 		return icPlay
 	case d.p != nil || d.opening != "" || d.editing:

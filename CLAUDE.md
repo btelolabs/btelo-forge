@@ -54,6 +54,11 @@
 - The user's work is kept in the resource folder (`resourceDir`, `~/Btelo Forge` unless chosen in Settings → General), in
   one folder per start page group: `Tools`, `Creative`, `Documents`, `Intelligence`, in English in every language. A tool
   saves a new file with `categoryDir`; never in the system's Videos, Pictures or Documents.
+- Translating on the screen (`internal/ui/lookup*.go`) is a tool: the word under the pointer is read by `screentext.Adapter` (UI Automation, then the
+  Windows OCR engines), explained by a model asked through `ai.Runtime` (`translate.Request`, the word marked in its line) and said by
+  `sayaloud.Adapter` (SAPI, which reaches the newer OneCore voices too; `say` on macOS), played through `wave`. Answers and sounds (Opus,
+  `media.OpusFromPCM`) are kept in `translate.Store`, SQLite in the cache folder, up to `lookupKept` each, the least recently used going first,
+  never by age. Pure-Go COM is `internal/com`, whose `Call` keeps pointer arguments in place (`//go:uintptrescapes`).
 - A tool is a card on the start page that opens in a tab of its own, as the resource manager, the live stream and the
   keyboard tool do; there is no entry for it in Settings, which holds preferences only.
 - Files are opened and saved through the file picker (`internal/ui/file_pick.go`: `pickFiles`, `pickDir`, `pickSaveAs`), the

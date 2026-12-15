@@ -23,6 +23,9 @@ type Effect struct {
 	Type    string   // then typed
 	Open    string   // then opened
 	Args    string
+	Run     string // then run in the language Script, for the rule on Line
+	Script  Script
+	Line    int
 }
 
 // Engine decides what each key event does. It keeps what a press began until the release, so it is not safe for
@@ -111,6 +114,8 @@ func (e *Engine) fire(r *Rule, w world) Effect {
 		out.Type = e.expand(r.Text)
 	case OpenItem:
 		out.Keys, out.Open, out.Args = masked(w), r.Text, r.Args
+	case RunScript:
+		out.Keys, out.Run, out.Script, out.Line = masked(w), r.Text, r.Script, r.Line
 	}
 	return out
 }

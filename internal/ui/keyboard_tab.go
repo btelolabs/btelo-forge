@@ -70,7 +70,7 @@ type keyboardExample struct {
 
 // exampleNames mark the example buttons' names for translation.
 var exampleNames = msgs("Change a key", "Press a combination", "Open a program", "Open a website", "Type text", "Abbreviation",
-	"Make Caps Lock a Ctrl", "Turn a key off")
+	"Make Caps Lock a Ctrl", "Turn a key off", "Run a command")
 
 // keyboardExamples are the buttons above the rules: each adds a rule for the user to change.
 var keyboardExamples = []keyboardExample{
@@ -80,6 +80,7 @@ var keyboardExamples = []keyboardExample{
 	{exampleNames[3], `Ctrl+Alt+G -> open "https://github.com"`},
 	{exampleNames[4], `Ctrl+Alt+D -> type "{date}"`},
 	{exampleNames[5], ";mail => me@example.com"},
+	{exampleNames[8], exampleCommand()},
 }
 
 // remapExamples are the same for the system remaps.
@@ -94,6 +95,14 @@ func exampleProgram() string {
 		return `Ctrl+Alt+T -> open "/System/Applications/Utilities/Terminal.app"`
 	}
 	return `Ctrl+Alt+T -> open "wt.exe"`
+}
+
+// exampleCommand runs a command out of sight: it copies the date and time.
+func exampleCommand() string {
+	if runtime.GOOS == "darwin" {
+		return `Ctrl+Alt+P -> shell date "+%Y-%m-%d %H:%M" | pbcopy`
+	}
+	return `Ctrl+Alt+P -> pwsh Get-Date -Format "yyyy-MM-dd HH:mm" | Set-Clipboard`
 }
 
 const icKeyboard = ""
@@ -616,7 +625,7 @@ func (a *App) keyboardConsent(r gfx.Rect) {
 var keyboardConsentPoints = msgs(
 	"To work in every program, this app has to see every key you press, in any program, while it runs. It uses a system feature called a low-level keyboard hook.",
 	"Keys are only compared with your rules, on this computer. They are not recorded, kept or sent anywhere.",
-	"The app also presses keys, types text and opens what your rules name, as if you had done it.",
+	"The app also presses keys, types text, and opens or runs what your rules name, as if you had done it.",
 	"Antivirus software may warn about this or block it, because keyloggers use the same feature. If it does, allow Btelo Forge or turn this off.",
 	"On macOS the system asks you to allow Btelo Forge under Accessibility. Programs run as administrator on Windows do not take these rules unless this app is run as administrator too.",
 	"Only you can turn this on: an AI connected over MCP can change the rules, but not this switch. Turn it off here at any time and the keyboard is left alone at once.",

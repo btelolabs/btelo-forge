@@ -85,10 +85,11 @@ func (f *fakeKeyboard) Send(k []keyboard.Stroke) error {
 	f.sent = append(f.sent, k...)
 	return nil
 }
-func (f *fakeKeyboard) Type(string) error         { return nil }
-func (f *fakeKeyboard) Open(string, string) error { return nil }
-func (f *fakeKeyboard) KeyDown(uint16) bool       { return false }
-func (f *fakeKeyboard) CanRemap(uint16) bool      { return true }
+func (f *fakeKeyboard) Type(string) error                 { return nil }
+func (f *fakeKeyboard) Open(string, string) error         { return nil }
+func (f *fakeKeyboard) Run(keyboard.Script, string) error { return nil }
+func (f *fakeKeyboard) KeyDown(uint16) bool               { return false }
+func (f *fakeKeyboard) CanRemap(uint16) bool              { return true }
 
 // press sends a key through the watch, and reports whether a rule took it; with no watch nothing can.
 func (f *fakeKeyboard) press(vk uint16) bool {

@@ -80,12 +80,20 @@ func Available() error {
 
 // run executes a tool and returns stdout, folding the tail of stderr into the error.
 func run(ctx context.Context, name string, args ...string) ([]byte, error) {
+	return runInput(ctx, nil, name, args...)
+}
+
+// runInput is run with input given to the tool as its standard input.
+func runInput(ctx context.Context, input []byte, name string, args ...string) ([]byte, error) {
 	cmd, err := Command(ctx, name, args...)
 	if err != nil {
 		return nil, err
 	}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if input != nil {
+		cmd.Stdin = bytes.NewReader(input)
+	}
 	if err := cmd.Run(); err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()

@@ -218,6 +218,9 @@ func decodeScancodeMap(data []byte) ([]Mapping, error) {
 	return out, nil
 }
 
+// ruleActions are the words that begin an action rather than a key; what follows one is not a key name.
+var ruleActions = []string{"open", "type", PowerShell.String(), SystemShell.String()}
+
 // Complete offers what may finish the word before the caret on a line of rules, or of remaps. word is the part
 // already typed, which an offer replaces.
 func Complete(before string, remap bool) (word string, options []string) {
@@ -242,8 +245,10 @@ func Complete(before string, remap bool) (word string, options []string) {
 	}
 	lead := strings.TrimSpace(strings.TrimSuffix(before, word))
 	arrow := strings.Contains(lead, "->")
-	if strings.HasSuffix(lead, "open") || strings.HasSuffix(lead, "type") {
-		return "", nil
+	if _, action, ok := strings.Cut(lead, "->"); ok {
+		if first, _, _ := cutWord(strings.TrimSpace(action)); slices.Contains(ruleActions, first) {
+			return "", nil // within what an action opens, types or runs
+		}
 	}
 	lower := strings.ToLower(word)
 	offer := func(name string) {
@@ -252,8 +257,9 @@ func Complete(before string, remap bool) (word string, options []string) {
 		}
 	}
 	if arrow && !remap && !strings.HasSuffix(lead, "+") {
-		offer("open")
-		offer("type")
+		for _, action := range ruleActions {
+			offer(action)
+		}
 	}
 	if arrow && remap {
 		offer("None")

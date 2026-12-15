@@ -2,7 +2,9 @@ package keyboard
 
 import (
 	"context"
+	"fmt"
 	"sync"
+	"sync/atomic"
 )
 
 // Service runs the rules on an adapter. It starts switched off, and nothing watches the keyboard until SetActive
@@ -10,7 +12,8 @@ import (
 // then the watch is on only while there is something to do for it.
 type Service struct {
 	adapter Adapter
-	report  func(error) // an action failed; called on the service's own goroutine
+	report  func(error) // an action failed; called on the service's own goroutines
+	closed  atomic.Bool // Close has begun: what still runs reports nothing
 
 	life     sync.Mutex // Apply, SetActive and Close, one at a time
 	engine   *Engine    // guarded by mu, which handle takes and the rest of the service never holds across the adapter
@@ -25,7 +28,7 @@ type Service struct {
 	done   chan struct{}
 }
 
-// NewService prepares a service. report hears of actions that failed, from another goroutine.
+// NewService prepares a service. report hears of actions that failed, from other goroutines.
 func NewService(a Adapter, report func(error)) *Service {
 	s := &Service{adapter: a, report: report, engine: NewEngine(nil), work: make(chan func() error, 32), done: make(chan struct{})}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -43,7 +46,7 @@ func (s *Service) worker(ctx context.Context) {
 			return
 		case job := <-s.work:
 			if err := job(); err != nil {
-				s.report(err)
+				s.fail(err)
 			}
 		}
 	}
@@ -143,8 +146,16 @@ func (s *Service) stop() {
 	}
 }
 
-// Close ends the watch, letting go of whatever is held, and the worker.
+// fail reports an action that failed, unless the service is closing.
+func (s *Service) fail(err error) {
+	if !s.closed.Load() {
+		s.report(err)
+	}
+}
+
+// Close ends the watch, letting go of whatever is held, and the worker. Scripts still running are left to end.
 func (s *Service) Close() {
+	s.closed.Store(true)
 	s.life.Lock()
 	defer s.life.Unlock()
 	if s.watching {
@@ -171,7 +182,17 @@ func (s *Service) handle(vk uint16, down bool) bool {
 	if out.Open != "" {
 		s.queue(func() error { return s.adapter.Open(out.Open, out.Args) })
 	}
+	if out.Run != "" {
+		go s.run(out)
+	}
 	return out.Swallow
+}
+
+// run runs a rule's script on a goroutine of its own, as it may last: other rules' actions do not wait for it.
+func (s *Service) run(out Effect) {
+	if err := s.adapter.Run(out.Script, out.Run); err != nil {
+		s.fail(fmt.Errorf("rule line %d: %w", out.Line, err))
+	}
 }
 
 // queue hands a job to the worker without making the keyboard wait; with the queue full the job is dropped, as

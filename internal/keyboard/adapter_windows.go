@@ -231,6 +231,8 @@ func typeInputs(text string) []keyInput {
 	return in
 }
 
+func (a *windowsAdapter) Run(script Script, code string) error { return runScript(script, code) }
+
 func (a *windowsAdapter) Open(target, args string) error {
 	verb, _ := syscall.UTF16PtrFromString("open")
 	file, err := syscall.UTF16PtrFromString(target)

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -29,6 +30,11 @@ one thing:
   Ctrl+J -> Down                  a combination sends a key; it repeats while held
   Ctrl+Alt+T -> open "wt.exe"     open a program, file or web address; text after the closing quote is passed to the program
   Ctrl+Alt+D -> type "{date}"     type text; {date} is today and {time} the time
+  Ctrl+Alt+P -> pwsh Get-Date | Set-Clipboard
+                                  run PowerShell: the rest of the line is the script, as written, with its own quotes
+                                  and semicolons; pwsh, or Windows PowerShell where pwsh is not installed
+  Ctrl+Alt+L -> shell echo %DATE% > "%USERPROFILE%\date.txt"
+                                  run a command in the system's shell, cmd on Windows and sh on macOS, as written
   ;mail => me@example.com         typing the keys on the left replaces them with the text on the right, which may be
                                   quoted to keep its spaces
 
@@ -36,6 +42,11 @@ Keys: A to Z, 0 to 9, F1 to F24, Esc, Enter, Tab, Space, Backspace, Delete, Inse
 Right, Down, CapsLock, NumLock, ScrollLock, PrintScreen, Pause, Menu, Num0 to Num9, Mute, VolumeUp, VolumeDown, PlayPause,
 NextTrack, PreviousTrack and punctuation such as ; or /. Modifiers: Ctrl, Alt (Option), Shift, Win (Cmd); Left-Ctrl and
 Right-Ctrl name one side, and so on for the others. A combination is joined with +.
+
+pwsh and shell run in the background, with no window and without taking the focus from the program in front, so a
+command for a game or a full-screen program leaves it in front. Nothing is typed into them: a command that waits for
+input ends instead. When one ends with an exit code other than 0, the app says so with the end of what it wrote as
+errors.
 
 An abbreviation is matched by the keys pressed, as on a US keyboard, so it works with any input method on; use characters a
 US keyboard types. Keys cannot be remapped in programs run as administrator unless this app is too.`
@@ -80,10 +91,27 @@ func (c *Config) JSON() string {
 type Kind int
 
 const (
-	SendKeys Kind = iota // press To
-	TypeText             // type Text
-	OpenItem             // open Text, a program, file or address, with Args
+	SendKeys  Kind = iota // press To
+	TypeText              // type Text
+	OpenItem              // open Text, a program, file or address, with Args
+	RunScript             // run Text, a script in the language Script, with no window
 )
+
+// Script is the language of a RunScript rule.
+type Script int
+
+const (
+	PowerShell  Script = iota // pwsh, or Windows PowerShell where pwsh is not installed
+	SystemShell               // cmd on Windows, sh elsewhere
+)
+
+// String is the language as a rule names it.
+func (s Script) String() string {
+	if s == PowerShell {
+		return "pwsh"
+	}
+	return "shell"
+}
 
 // Rule is one line of the rules.
 type Rule struct {
@@ -94,6 +122,8 @@ type Rule struct {
 	To   Combo
 	Text string
 	Args string
+	// Script is the language of Text in a RunScript rule.
+	Script Script
 }
 
 // hold reports whether the rule makes one key stand for another, down for as long as the source is, rather than
@@ -201,7 +231,7 @@ func parseRule(line string) (Rule, *RuleError) {
 	if r.From, valid = ParseCombo(left); !valid {
 		return Rule{}, &RuleError{Problem: BadKey, Text: left}
 	}
-	if right == "" {
+	if right == "" || slices.Contains(ruleActions, right) {
 		return Rule{}, &RuleError{Problem: EmptyAction}
 	}
 	if word, rest, found := cutWord(right); found {
@@ -215,6 +245,16 @@ func parseRule(line string) (Rule, *RuleError) {
 			if !strings.HasPrefix(strings.TrimSpace(rest), `"`) {
 				r.Text, r.Args, _ = strings.Cut(strings.TrimSpace(rest), " ")
 				r.Args = strings.TrimSpace(r.Args)
+			}
+			return r, nil
+		case PowerShell.String(), SystemShell.String():
+			code := strings.TrimSpace(rest)
+			if code == "" {
+				return Rule{}, &RuleError{Problem: EmptyAction}
+			}
+			r.Kind, r.Text, r.Script = RunScript, code, SystemShell
+			if word == PowerShell.String() {
+				r.Script = PowerShell
 			}
 			return r, nil
 		case "type":

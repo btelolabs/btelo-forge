@@ -296,12 +296,21 @@ func (a *App) mailModelName(ch ai.Choice) string {
 
 // drawMailModels offers the models and says where mail goes with the one chosen.
 func (a *App) drawMailModels(id string, x, y, w float32) float32 {
+	current, ok := a.mailModel()
+	sentTo := func(service string) string { return a.u.tf("Each message analysed is sent to %s", service) }
+	return a.drawModelPicker(id, x, y, w, a.mailModels(), current, ok, sentTo, func(ch ai.Choice) {
+		a.settings.MailModel = ch.ID
+		a.saveSettings()
+	})
+}
+
+// drawModelPicker offers language models as chips, the current one chosen, and says where the words go when it is
+// a service's, in the sentence sentTo makes of the service's name. It returns where the next line goes.
+func (a *App) drawModelPicker(id string, x, y, w float32, models []ai.Choice, current ai.Choice, ok bool, sentTo func(string) string, pick func(ai.Choice)) float32 {
 	u := &a.u
-	models := a.mailModels()
 	if len(models) == 0 {
 		return a.paragraph(x, y, w, u.t("Download a language model or add an API key in Settings → AI models first"), 12, colDim) + u.px(6)
 	}
-	current, ok := a.mailModel()
 	names := make([]string, len(models))
 	at := -1
 	for i, ch := range models {
@@ -310,14 +319,13 @@ func (a *App) drawMailModels(id string, x, y, w float32) float32 {
 			at = i
 		}
 	}
-	pick, h := u.flowChips(id, rectAt(x, y, w, u.px(28)), names, at)
-	if pick >= 0 && pick != at {
-		a.settings.MailModel = models[pick].ID
-		a.saveSettings()
+	chosen, h := u.flowChips(id, rectAt(x, y, w, u.px(28)), names, at)
+	if chosen >= 0 && chosen != at {
+		pick(models[chosen])
 	}
 	y += h + u.px(6)
 	if ok && current.Online() {
-		y = a.paragraph(x, y, w, u.tf("Each message analysed is sent to %s", current.Provider.Name.In(string(u.lang))), 12, colDangerText) + u.px(6)
+		y = a.paragraph(x, y, w, sentTo(current.Provider.Name.In(string(u.lang))), 12, colDangerText) + u.px(6)
 	}
 	return y
 }

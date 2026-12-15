@@ -118,6 +118,35 @@ func TestParseOpenPaths(t *testing.T) {
 	}
 }
 
+// TestParseScripts holds that a script is kept as written: its quotes, semicolons, pipes, arrows and backslashes are
+// its language's, not the rules'.
+func TestParseScripts(t *testing.T) {
+	dota := `Add-Type -Namespace W -Name U -MemberDefinition '[DllImport("user32.dll")]public static extern System.IntPtr FindWindow(string c,string t);'; [W.U]::FindWindow('SDL_app','Dota 2') -> $null`
+	for _, c := range []struct {
+		line   string
+		script Script
+		code   string
+	}{
+		{"Ctrl+Shift+8 -> pwsh " + dota, PowerShell, dota},
+		{`F1 -> pwsh   Get-Date | Set-Clipboard  `, PowerShell, `Get-Date | Set-Clipboard`},
+		{`F2 -> pwsh "quoted" ; 'x' => y`, PowerShell, `"quoted" ; 'x' => y`},
+		{`F3 -> shell taskkill /F /IM a.exe & start "" "C:\Program Files\b.exe"`, SystemShell, `taskkill /F /IM a.exe & start "" "C:\Program Files\b.exe"`},
+		{`F4->shell echo "{date}"`, SystemShell, `echo "{date}"`},
+	} {
+		rules, err := Parse([]string{c.line})
+		if err != nil {
+			t.Errorf("%s: %v", c.line, err)
+			continue
+		}
+		if r := rules[0]; r.Kind != RunScript || r.Script != c.script || r.Text != c.code {
+			t.Errorf("%s: %+v", c.line, r)
+		}
+	}
+	if PowerShell.String() != "pwsh" || SystemShell.String() != "shell" {
+		t.Errorf("names %s %s", PowerShell, SystemShell)
+	}
+}
+
 func TestOnlyEnglishWords(t *testing.T) {
 	for _, line := range []string{"右Alt -> Esc", `F1 -> 打开 "x"`, `F1 -> 输入 "x"`, "F1 -> 回车", "F1 → F2"} {
 		if _, err := Parse([]string{line}); err == nil {
@@ -136,6 +165,9 @@ func TestRuleProblems(t *testing.T) {
 		{[]string{"", "Foo -> Esc"}, 2, BadKey},
 		{[]string{"A -> Bar"}, 1, BadKey},
 		{[]string{"A ->"}, 1, EmptyAction},
+		{[]string{"A -> pwsh"}, 1, EmptyAction},
+		{[]string{"A -> shell   "}, 1, EmptyAction},
+		{[]string{"A -> open"}, 1, EmptyAction},
 		{[]string{`A -> type "open`}, 1, BadText},
 		{[]string{"中文 => x"}, 1, BadAbbr},
 		{[]string{"a => x"}, 1, BadAbbr},
@@ -240,6 +272,25 @@ func TestWinAndAltAreMasked(t *testing.T) {
 	}
 }
 
+func TestScriptsRunForTheirRuleOnly(t *testing.T) {
+	e := engine(t, "# a comment", "Win+R -> pwsh Get-Date", "F1 -> shell echo hi")
+	w := &fakeWorld{down: map[uint16]bool{vkLWin: true}}
+	out := e.Key('R', true, w)
+	if !out.Swallow || out.Run != "Get-Date" || out.Script != PowerShell || out.Line != 2 ||
+		!slices.Equal(out.Keys, []Stroke{{vkMask, true}, {vkMask, false}}) {
+		t.Fatalf("Win+R %+v", out)
+	}
+	// Holding the key repeats it, which must not start the script again.
+	if again := e.Key('R', true, w); again.Run != "" || !again.Swallow {
+		t.Fatalf("repeat %+v", again)
+	}
+	e.Key('R', false, w)
+	out = e.Key(0x70, true, &fakeWorld{})
+	if out.Run != "echo hi" || out.Script != SystemShell || out.Line != 3 || len(out.Keys) != 0 {
+		t.Fatalf("F1 %+v", out)
+	}
+}
+
 func TestTypingLetsModifiersGo(t *testing.T) {
 	e := engine(t, `Ctrl+Alt+D -> type "{date} {time}"`)
 	e.now = func() time.Time { return time.Date(2026, 10, 30, 9, 5, 0, 0, time.UTC) }
@@ -309,6 +360,8 @@ type fakeAdapter struct {
 	sent    []Stroke
 	typed   []string
 	opened  []string
+	ran     []string      // the scripts begun, as language: code
+	running chan struct{} // when set, a script runs until it is closed
 	failure error
 }
 
@@ -345,6 +398,19 @@ func (f *fakeAdapter) Open(t, a string) error {
 	defer f.mu.Unlock()
 	f.opened = append(f.opened, t)
 	return errors.New("no such program")
+}
+func (f *fakeAdapter) Run(s Script, code string) error {
+	f.mu.Lock()
+	f.ran = append(f.ran, s.String()+": "+code)
+	running := f.running
+	f.mu.Unlock()
+	if running != nil {
+		<-running
+	}
+	if code == "exit 3" {
+		return errors.New("pwsh ended with exit code 3")
+	}
+	return nil
 }
 func (f *fakeAdapter) KeyDown(uint16) bool { return false }
 func (f *fakeAdapter) CanRemap(vk uint16) bool {
@@ -437,6 +503,57 @@ func TestServiceReportsActionsOffTheHook(t *testing.T) {
 		}
 	}
 	t.Fatal("the text was not typed")
+}
+
+// TestServiceRunsScriptsAside holds that a script that lasts keeps neither the keyboard nor other rules waiting, and
+// that one that fails is reported with its line.
+func TestServiceRunsScriptsAside(t *testing.T) {
+	f := &fakeAdapter{running: make(chan struct{})}
+	failed := make(chan error, 1)
+	s := NewService(f, func(err error) { failed <- err })
+	defer s.Close()
+	s.SetActive(true)
+	if err := s.Apply(&Config{Version: 1, Rules: []string{`F1 -> pwsh Start-Sleep 60`, `F2 -> type "hi"`, "", `F3 -> pwsh exit 3`}}); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan bool)
+	go func() { done <- f.handle(0x70, true) }()
+	select {
+	case swallowed := <-done:
+		if !swallowed {
+			t.Fatal("not swallowed")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the keyboard waited for the script")
+	}
+	f.handle(0x71, true)
+	waitFor := func(what string, ok func() bool) {
+		t.Helper()
+		for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(time.Millisecond) {
+			f.mu.Lock()
+			yes := ok()
+			f.mu.Unlock()
+			if yes {
+				return
+			}
+		}
+		t.Fatal(what)
+	}
+	waitFor("the text waited for the script", func() bool { return len(f.typed) == 1 })
+	f.handle(0x72, true)
+	waitFor("the second script waited for the first", func() bool { return len(f.ran) == 2 })
+	if !slices.Equal(f.ran, []string{"pwsh: Start-Sleep 60", "pwsh: exit 3"}) {
+		t.Fatalf("ran %q", f.ran)
+	}
+	close(f.running)
+	select {
+	case err := <-failed:
+		if err.Error() != "rule line 4: pwsh ended with exit code 3" {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the failure was not reported")
+	}
 }
 
 func TestServiceSaysWhenTheSystemRefuses(t *testing.T) {

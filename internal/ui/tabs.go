@@ -187,7 +187,9 @@ func (a *App) drawTab(i int, tr gfx.Rect) (closing, unpin bool) {
 	d := a.docs[i]
 	id := tabID(d)
 	active := d == a.doc
-	hot := u.hover(id, tr) || a.tabDrag != nil && a.tabDrag.d == d && a.tabDrag.moved
+	// A press on its close button holds the mouse for the button, so the tab no longer counts as pointed at: the
+	// button must still be drawn on the frame it is let go, or the click on a tab behind is lost.
+	hot := u.hover(id, tr) || u.active == id+"/close" || a.tabDrag != nil && a.tabDrag.d == d && a.tabDrag.moved
 	bg := colBackground
 	switch {
 	case active:
@@ -344,6 +346,9 @@ func (a *App) startCards() []startCard {
 		{id: "empty/mail", glyph: icMail, hue: themeHex(0x6aa9ff, 0x3174db), title: u.t("Mail"),
 			text:   u.t("Bind your mailboxes and have a local model sort them."),
 			action: u.t("Open mail"), enabled: true, run: a.openMailTab},
+		{id: "empty/lookup", glyph: icTranslate, hue: themeHex(0x56c7c0, 0x168f88), title: u.t("Translate on screen"),
+			text:   u.t("Point at any word on the screen for its meaning and sound."),
+			action: u.t("Open the tool"), enabled: true, run: a.openLookupTab},
 	} {
 		c.group = categoryIntelligence
 		cards = append(cards, c)

@@ -3,10 +3,36 @@ package ui
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/btelolabs/btelo-forge/internal/gfx"
 )
+
+// The close button of a tab behind the one in front closes that tab, and leaves the one in front where it is.
+func TestCloseATabBehind(t *testing.T) {
+	x := newHarness(t)
+	x.a.newFilesTab(x.mediaDir(), true)
+	x.a.newTab()
+	x.a.switchTab(0)
+	front, behind := x.a.docs[0], x.a.docs[1]
+	x.frame(Input{})
+	tabs := x.a.layout().tabs
+	u := &x.a.u
+	w := min(u.px(220), (tabs.W-u.px(300))/2)
+	right := tabs.X + u.px(8) + 2*w - u.px(2)
+	x.mx, x.my = right-u.px(16), tabs.Y+u.px(6)+(tabs.H-u.px(6))/2
+	x.frame(Input{})
+	x.frame(Input{Down: true, Pointer: []Pointer{{X: x.mx, Y: x.my, Down: true}}})
+	x.frame(Input{Pointer: []Pointer{{X: x.mx, Y: x.my}}})
+	x.frame(Input{})
+	if slices.Contains(x.a.docs, behind) {
+		t.Fatalf("the click at %.0f,%.0f did not close the tab behind", x.mx, x.my)
+	}
+	if len(x.a.docs) != 1 || x.a.doc != front {
+		t.Fatalf("want only the tab in front left, in front; have %d tabs", len(x.a.docs))
+	}
+}
 
 // A click on the tab strip — another tab, a new one, or a tab's close button — changes the tab in the middle of a
 // frame: the body drawn after the strip finds the tab it was drawing gone, and draws nothing this once instead of

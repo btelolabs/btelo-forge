@@ -25,6 +25,7 @@ const (
 	tabKeyboard = "keyboard"
 	tabAI       = "ai"
 	tabMail     = "mail"
+	tabLookup   = "lookup"
 	tabPlayer   = "player" // a video played as it is
 )
 
@@ -79,6 +80,8 @@ func tabSpec(d *doc) (savedTab, bool) {
 		return savedTab{Kind: tabAI}, true
 	case d.mailTab:
 		return savedTab{Kind: tabMail}, true
+	case d.lookupTab:
+		return savedTab{Kind: tabLookup}, true
 	case d.model != nil:
 		return savedTab{Kind: tabModel, Path: d.model.path}, true
 	case d.movie != nil:
@@ -287,6 +290,8 @@ func (a *App) restoreTab(d *doc) {
 		fill(a.openAITab)
 	case tabMail:
 		fill(a.openMailTab)
+	case tabLookup:
+		fill(a.openLookupTab)
 	default:
 		lost(os.ErrInvalid) // written by another version
 	}

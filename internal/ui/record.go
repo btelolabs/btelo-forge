@@ -630,6 +630,7 @@ func (a *App) recordTick(in Input) {
 	a.handleHotkeys(in.Hotkeys)
 	a.liveTick()
 	a.cameraTick()
+	a.lookupTick()
 	if r.rec == nil {
 		return
 	}

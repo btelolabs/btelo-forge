@@ -18,7 +18,7 @@ func TestStartPageGroupsTheTools(t *testing.T) {
 	want := map[int][]string{
 		categoryTools:        {"empty/resources", "empty/record", "empty/live", "empty/keyboard"},
 		categoryCreative:     {"empty/video", "empty/canvas", "empty/mind", "empty/model"},
-		categoryIntelligence: {"empty/ai", "empty/mail"},
+		categoryIntelligence: {"empty/ai", "empty/mail", "empty/lookup"},
 	}
 	for g, ids := range want {
 		if !slices.Equal(got[g], ids) {

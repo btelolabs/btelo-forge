@@ -349,9 +349,26 @@ func (u *ctx) flowChips(id string, r gfx.Rect, options []string, selected int) (
 // flowChipsSome is flowChips where options whose entry in enabled is false are shown but cannot be picked; a nil
 // enabled allows every option.
 func (u *ctx) flowChipsSome(id string, r gfx.Rect, options []string, selected int, enabled []bool) (int, float32) {
+	clicked, h := u.flowChipRow(id, r, options, func(i int) bool { return i == selected }, enabled)
+	if clicked >= 0 {
+		selected = clicked
+	}
+	return selected, h
+}
+
+// flowToggles is a flow of chips each on or off by itself, as on says; it returns the one clicked, or -1, and the
+// height the chips took.
+func (u *ctx) flowToggles(id string, r gfx.Rect, options []string, on []bool) (int, float32) {
+	return u.flowChipRow(id, r, options, func(i int) bool { return on[i] }, nil)
+}
+
+// flowChipRow draws chips r.H high that wrap within r's width, those chosen shown selected, and returns the one
+// clicked, or -1, and their height.
+func (u *ctx) flowChipRow(id string, r gfx.Rect, options []string, chosen func(int) bool, enabled []bool) (int, float32) {
 	f := u.face(12.5)
 	gap := u.px(4)
 	x, y := r.X, r.Y
+	clicked := -1
 	for i, o := range options {
 		on := enabled == nil || enabled[i]
 		w := f.Measure(o) + u.px(18)
@@ -363,7 +380,7 @@ func (u *ctx) flowChipsSome(id string, r gfx.Rect, options []string, selected in
 		hot := on && u.hover(cid, cr)
 		bg, fg, edge := colSurface, colDim, colBorder
 		switch {
-		case i == selected:
+		case chosen(i):
 			bg, fg, edge = colSelected, colText, colBorderHi
 		case hot:
 			bg, fg = colSurfaceHi, colText
@@ -377,9 +394,9 @@ func (u *ctx) flowChipsSome(id string, r gfx.Rect, options []string, selected in
 			u.cursor = CursorHand
 		}
 		if on && u.clicked(cid, cr) {
-			selected = i
+			clicked = i
 		}
 		x += w + gap
 	}
-	return selected, y + r.H - r.Y
+	return clicked, y + r.H - r.Y
 }

@@ -104,11 +104,14 @@ func TestCompleteKeyNames(t *testing.T) {
 	has("CapsLock -> Ty", false, "type")
 	has("CapsLock -> op", false, "open")
 	has("CapsLock -> No", true, "None")
+	has("Ctrl+Shift+8 -> pw", false, "pwsh")
+	has("Ctrl+Shift+8 -> sh", false, "shell")
 	has("F", false, "F12")
 	if word, _ := Complete("Ctrl+Alt+Pa", false); word != "Pa" {
 		t.Errorf("word %q", word)
 	}
-	for _, before := range []string{"", "  ", "# Cap", `F1 -> type "Cap`, ";mail => Cap", "CapsLock"} {
+	for _, before := range []string{"", "  ", "# Cap", `F1 -> type "Cap`, ";mail => Cap", "CapsLock",
+		"F1 -> pwsh Get-Pro", "F1 -> pwsh Get-Process | Sel", "F1 -> shell ech", `F1 -> open "x" --Ca`} {
 		if _, options := Complete(before, false); len(options) != 0 {
 			t.Errorf("%q offered %v", before, options)
 		}
