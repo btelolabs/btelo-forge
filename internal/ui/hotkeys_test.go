@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/btelolabs/btelo-forge/internal/screentext"
 )
 
 func TestHotkeyNames(t *testing.T) {
@@ -41,11 +43,14 @@ func TestHotkeyNames(t *testing.T) {
 		}
 	}
 	// The defaults number the actions in order, differ from each other and stay usable; the screenshots saved as
-	// files, pausing and saying a word looked up again have none.
+	// files, pausing and saying a word looked up again have none, nor has translating on the screen where the
+	// screen cannot be read.
 	d := defaultHotkeys()
+	lookup := screentext.NewAdapter().Supported()
 	seen := map[Hotkey]bool{}
 	for i, k := range d.list() {
-		if i == hotkeyScreenshotFile || i == hotkeyScreenshotPath || i == hotkeyPause || i == hotkeyLookupSpeak {
+		if i == hotkeyScreenshotFile || i == hotkeyScreenshotPath || i == hotkeyPause || i == hotkeyLookupSpeak ||
+			(i == hotkeyLookup && !lookup) {
 			if k.Key != 0 {
 				t.Errorf("default %s for %q, want none", k, hotkeyNames[i])
 			}
