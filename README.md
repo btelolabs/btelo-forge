@@ -12,6 +12,10 @@ Free, open source, offline, and driven by AI over MCP.</p>
   <b>English</b> · <a href="README.zh-CN.md">中文</a>
 </p>
 
+**Btelo Forge in 60 seconds**
+
+https://github.com/user-attachments/assets/183d642f-cf64-4e29-873d-8c8dd1ffc354
+
 > [!NOTE]
 > **Windows is where Btelo Forge is made and checked. The macOS version is experimental:** it is tested far less,
 > and screen recording, live streaming, the camera on the screen, screenshots and drawing on the screen are not there

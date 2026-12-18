@@ -11,6 +11,10 @@
   <a href="README.md">English</a> · <b>中文</b>
 </p>
 
+**60 秒看懂 Btelo Forge（英文）**
+
+https://github.com/user-attachments/assets/183d642f-cf64-4e29-873d-8c8dd1ffc354
+
 > [!NOTE]
 > **Btelo Forge 在 Windows 上开发和验证。macOS 版是实验性的：** 验证得少得多，录屏、直播、屏幕上的摄像头画面、
 > 屏幕截图和在屏幕上绘制都还没有。
