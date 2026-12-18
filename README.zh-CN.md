@@ -2,9 +2,10 @@
 
 <h1 align="center">Btelo Forge</h1>
 
-<p align="center">我把自己日常工作流里常用的软件——哪怕是 Photoshop、剪映和 OBS——都集合进了一个小巧的原生程序，<br>
-而且其中一个做出来的东西，可以作为智能对象被其它几个引用，改一处、处处跟着变。<br>
-免费开源、离线可用，AI 也能通过 MCP 直接操作。</p>
+<p align="center"><strong>一个小巧的原生应用，装下日常用的各种工具。</strong><br>
+免费开源，支持离线使用。写文档、做表格、画图、剪视频，都能在同一个窗口里完成。</p>
+
+<p align="center">v0.6.0 的 Windows x64 压缩包约 18 MB。FFmpeg 和 AI 模型另行下载。</p>
 
 <p align="center">
   <a href="https://github.com/btelolabs/btelo-forge/releases/latest"><b>下载</b></a> ·
@@ -16,13 +17,25 @@
 https://github.com/user-attachments/assets/183d642f-cf64-4e29-873d-8c8dd1ffc354
 
 > [!NOTE]
-> **Btelo Forge 在 Windows 上开发和验证。macOS 版是实验性的：** 验证得少得多，录屏、直播、屏幕上的摄像头画面、
-> 屏幕截图和在屏幕上绘制都还没有。
+> **推荐使用 Windows。** macOS 版仍在实验阶段，暂不支持录屏、直播、摄像头悬浮窗、截图、屏幕绘制和屏幕取词。
+
+## 功能导航
+
+| 想做什么 | 打开这些工具 |
+| --- | --- |
+| 整理素材、规划项目 | [文件管理](#文件管理) · [脑图与流程图](#脑图与流程图) |
+| 设计和创作 | [位图与矢量绘图](#绘图) · [3D 建模与动画](#3d-建模与动画) |
+| 制作和发布视频 | [录屏](#录屏windows) · [视频剪辑](#视频剪辑) · [直播推流](#直播推流windows) |
+| 处理日常工作 | [文档、表格、演示文稿和 PDF](#office-文档) · [邮件与屏幕取词](#邮件与屏幕取词) · [键盘与快捷键](#键盘与快捷键) |
+| 使用 AI | [本地模型](#本地模型) · [通过 MCP 操作应用](#ai-通过-mcp-操作) |
+
+## 改一次，处处同步
+
+为音乐节设计一个标志，把它作为智能对象放进策划脑图和预告片。回到画布修改配色，两处都会更新，省去重新导出图片、逐个替换的步骤。
 
 <p align="center"><img src="docs/demos/linked.webp" alt="脑图上显示着一张海报画布：在画布上画一个徽章，脑图里立刻跟着出现"></p>
 
-画布放进脑图、画在视频上、或粘贴进另一张画布后，都和原画布保持关联：在画布上一改，所有引用它的地方都跟着变。本页所有动图都由
-Btelo Forge 自己录制——AI 通过 MCP 操作软件，再由 Btelo Forge 剪辑、加速、导出为 WebP（界面为英文）。
+下方各节的 WebP 动图由 AI 通过 MCP 操作 Btelo Forge，并用 Forge 录制、剪辑和导出。
 
 ## 视频剪辑
 
@@ -44,6 +57,8 @@ Btelo Forge 自己录制——AI 通过 MCP 操作软件，再由 Btelo Forge �
     <td><img src="docs/screenshots/zh-export.jpg" alt="导出预设"></td>
   </tr>
 </table>
+
+通过局域网内的私密链接，可以在手机上播放、下载导出的视频，也能把素材传回电脑。
 
 ## 绘图
 
@@ -74,6 +89,13 @@ Btelo Forge 自己录制——AI 通过 MCP 操作软件，再由 Btelo Forge �
     <td><img src="docs/screenshots/zh-style.jpg" alt="图层样式对话框"></td>
   </tr>
 </table>
+
+## 3D 建模与动画
+
+- 打开和保存 GLB、glTF、FBX 文件。选择点、边或面，用挤出、内插、倒角、环切、桥接、镜像和细分调整模型。
+- 标记接缝、展开 UV，在模型上直接绘制贴图，或用画布的图层工具编辑贴图。
+- 创建并绑定骨骼，绘制权重，用关键帧和反向运动学（IK）制作动画。
+- 在五种预设天空或自定义 HDR 环境下预览模型，使用 WebGPU 在显卡上进行路径追踪渲染。
 
 ## Office 文档
 
@@ -131,8 +153,12 @@ Btelo Forge 自己录制——AI 通过 MCP 操作软件，再由 Btelo Forge �
 
 ## AI 通过 MCP 操作
 
-- 内置 MCP 服务：Claude、Codex、Cursor 等 MCP 客户端能做你用鼠标能做的事——剪辑视频、在画布上绘图、绘制和维护脑图、录制屏幕，并查看结果。
-- 视频剪辑、绘图、脑图、录制、Office 文档（以及全部）各有独立的服务，AI 只会看到它需要的工具；设置里可以一键复制给 AI 的接入说明。
+在设置中复制 MCP 连接配置，粘贴到 Codex、Claude 或 Cursor 等客户端。可以选择视频剪辑、绘图、脑图、录制、Office 文档中的一组工具，或连接全部工具。
+
+例如，连接全部工具后，可以试试下面的指令。
+
+> 为音乐节创建一张策划脑图，分成舞台、宣传和票务三个分支。再建一份预算表，按部门列出数量、单价和小计，用公式计算总额。
+
 - 音乐网站、语音模型、直播平台和 ffmpeg 下载来源都是纯 JSON 配置，可以让 AI 改，也可以自己在设置里改。交给 AI 的串流密钥会加密保存，之后不会再显示给它。
 
 <table>
@@ -142,30 +168,44 @@ Btelo Forge 自己录制——AI 通过 MCP 操作软件，再由 Btelo Forge �
   </tr>
 </table>
 
-## 其他
+## 本地模型
 
-- 本地模型，是从主页打开的工具：一个类似 ChatGPT 的聊天窗口，可以用 llama.cpp 在你自己的电脑上运行 Qwen3、Gemma 3、Phi-4 mini、Llama 3.2（NVIDIA、AMD、Intel 显卡走 Vulkan，也可以只用处理器），也可以用你自己的 API 密钥接入在线的 Gemini、Grok、DeepSeek 和通义千问，密钥按你的 Windows 账户加密保存。模型第一次使用时自动下载，中断后能接着下；在聊天里就能加载、切换和卸载，加载后会显示它占用的硬盘、内存、处理器、显卡和显存。设置 → AI 模型 会列出本应用所有模型（包括配音和字幕用的），说明它是否在运行、开销多大。回答逐字流出，带思考过程的模型会把思考单独折叠显示，对话保存在这台电脑上。模型、引擎和服务的列表是一份 JSON 配置（设置 → 扩展，或通过 MCP 的 `ai_models`）。
-- 3D 工具，从主页打开，用来制作和修改资产：支持 .glb、.gltf 和 .fbx 的打开与保存（FBX 已与 Blender 双向验证）。点线面编辑，支持挤出、内插、
-  倒角、环切、桥接、镜像和细分；标缝、展开和 UV 编辑器安排贴图，贴图可以直接在模型上绘制，或者在绘图工具里用图层编辑。可以创建骨骼、绑定、
-  绘制权重，在时间轴上 K 帧，支持 IK。五种天光或自己的 HDR，还有带全局光照的路径追踪视图，通过 WebGPU 在显卡上运行。
-- 键盘规则，是从主页打开的工具，默认关闭，由你手动开启：一行一条，比如 `CapsLock -> Esc`、`Ctrl+Alt+T -> open "wt.exe"`、`;mail => me@example.com`，在所有程序里生效。点示例按钮就能插入一条再改，按键名会自动补全，保存时检查语法并提示错误，保存后立即生效；AI 也能通过 MCP 修改。同一个标签页还能像 SharpKeys 那样写入注册表改键（重启电脑后生效），macOS 上是 hidutil 改键，都不需要任何程序运行。
-- 快捷键在设置中按类别分别自定义：通用、视频剪辑、绘图、录制。
-- 手机在同一局域网里通过带私密口令的链接，播放和下载导出的视频，也能把视频传回电脑。
-- 窗口在后台时不占用处理器：在有变化之前，什么都不绘制、什么都不检查。
+- 在「本地模型」里选择并下载模型，直接在电脑上对话。可以随时切换或卸载模型，对话记录保存在本机。
+- 按任务选择文本、图像、语音或视频模型。在「设置 → AI 模型」中查看下载大小、运行状态和资源占用。
+- 也可以用自己的 API 密钥连接在线服务。选择在线模型时，请求会发送给相应的服务商。
+- 在「设置 → 扩展」中编辑模型、引擎和服务列表，或通过 MCP 修改 `ai_models` 配置。
+
+## 邮件与屏幕取词
+
+- **邮件**　把多个邮箱放进同一个收件箱，搜索、加星、写信和回复。点击分析后，可让本地模型按重要程度整理邮件。使用在线模型分析时，邮件内容会发送给所选服务商。
+- **连接邮箱**　支持 IMAP 和 SMTP，部分邮箱需要应用专用密码。暂不支持绑定 Outlook 账户。
+- **屏幕取词（Windows）**　把鼠标停在网页、PDF、图片或视频里的单词上，查看它在当前句子中的意思，听发音，或从历史记录里复习。
+
+## 键盘与快捷键
+
+从首页打开「键盘改键」，每行写一条规则。全局规则默认关闭，手动开启后可跨应用使用。
+
+| 规则 | 效果 |
+| --- | --- |
+| `CapsLock -> Esc` | 把大写锁定键映射为 Esc |
+| `Ctrl+Alt+T -> open "wt.exe"` | 打开 Windows 终端 |
+| `;mail => me@example.com` | 输入缩写后自动展开成邮箱地址 |
+
+可以在设置里分别调整通用、视频剪辑、绘图和录制快捷键。系统级改键在 Windows 上使用注册表，重启后生效，在 macOS 上使用 `hidutil`。
 
 ## 下载
 
 | 系统 | 文件 |
 | --- | --- |
-| Windows 10 / 11，x64 | `btelo-forge-windows-amd64.zip` |
-| Windows ARM 版 | `btelo-forge-windows-arm64.zip` |
-| macOS 11 及以上，Apple 芯片与 Intel（实验性） | `btelo-forge-macos.zip` |
+| Windows 10 / 11，x64 | [`btelo-forge-windows-amd64.zip`](https://github.com/btelolabs/btelo-forge/releases/latest/download/btelo-forge-windows-amd64.zip) |
+| Windows ARM 版 | [`btelo-forge-windows-arm64.zip`](https://github.com/btelolabs/btelo-forge/releases/latest/download/btelo-forge-windows-arm64.zip) |
+| macOS 11 及以上，Apple 芯片与 Intel（实验性） | [`btelo-forge-macos.zip`](https://github.com/btelolabs/btelo-forge/releases/latest/download/btelo-forge-macos.zip) |
 
-不需要另外安装任何东西：软件使用自带的 ffmpeg，保证录屏、直播、导出在每台电脑上表现一致——首次运行时自动下载一份静态版本到软件自己的目录，只下载一次（可以在 设置 → 扩展 → ffmpeg 里改为允许使用电脑上已安装的版本）。macOS 版已签名并通过 Apple 公证。macOS 上的 AI 字幕使用 Homebrew 安装的 `whisper-cli`，配音使用放在 PATH 上的 macOS 版 [audio.cpp](https://github.com/0xShug0/audio.cpp/releases)（Breeze 则用自行编译的 [Breeze-TTS-2.cpp](https://github.com/HoppouAI/Breeze-TTS-2.cpp) 的 `breeze-server`）。
+Forge 会自动下载一次 FFmpeg 用于媒体处理。要使用电脑上已安装的版本，请打开「设置 → 扩展 → ffmpeg」。macOS 版已签名并通过 Apple 公证。macOS 上的 AI 字幕使用 Homebrew 安装的 `whisper-cli`，配音使用放在 PATH 上的 macOS 版 [audio.cpp](https://github.com/0xShug0/audio.cpp/releases)（Breeze 则用自行编译的 [Breeze-TTS-2.cpp](https://github.com/HoppouAI/Breeze-TTS-2.cpp) 的 `breeze-server`）。
 
 软件会自动更新：每天检查一次（也可以在 设置 → 关于 里手动检查）GitHub 上的最新版本，发现新版会提示你。确认后自动下载，用 GitHub 随版本发布的校验值核对无误后替换当前安装，并在录屏、直播、导出等工作结束后重启成新版本。macOS 上需要把软件放在可写的文件夹里（例如“应用程序”）。
 
-Btelo Forge 原名 Btelo Video Cut，0.1.3 及更早的版本仍用旧名（`btelo-cut-*.zip`）。第一次运行 Btelo Forge 时，原来的设置、未完成的剪辑和已下载的内容会自动迁移过来。macOS 上软件换了新的身份标识，所以会重新请求录屏权限。
+Btelo Forge 原名 Btelo Video Cut，0.1.3 及更早的版本仍用旧名（`btelo-cut-*.zip`）。第一次运行 Btelo Forge 时，原来的设置、未完成的剪辑和已下载的内容会自动迁移过来。
 
 ## 构建
 

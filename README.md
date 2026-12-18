@@ -2,10 +2,11 @@
 
 <h1 align="center">Btelo Forge</h1>
 
-<p align="center">I put the programs of my own daily work into one small native app — even the ones I used Photoshop,
-CapCut and OBS Studio for — and what one of them makes, the others can hold as a smart object that follows every
-change.<br>
-Free, open source, offline, and driven by AI over MCP.</p>
+<p align="center"><strong>All your everyday apps. In one small app.</strong><br>
+Write documents, build spreadsheets, draw and edit video in one native window.<br>
+Free, open source and ready for offline work.</p>
+
+<p align="center">The Windows x64 ZIP is about 18 MB for v0.6.0. FFmpeg and AI models download separately.</p>
 
 <p align="center">
   <a href="https://github.com/btelolabs/btelo-forge/releases/latest"><b>Download</b></a> ·
@@ -17,15 +18,27 @@ Free, open source, offline, and driven by AI over MCP.</p>
 https://github.com/user-attachments/assets/183d642f-cf64-4e29-873d-8c8dd1ffc354
 
 > [!NOTE]
-> **Windows is where Btelo Forge is made and checked. The macOS version is experimental:** it is tested far less,
-> and screen recording, live streaming, the camera on the screen, screenshots and drawing on the screen are not there
-> yet.
+> **Windows is the primary platform.** The experimental macOS build does not yet support screen recording,
+> live streaming, camera overlays, screenshots, drawing on screen or on-screen translation.
+
+## Explore the tools
+
+| What you want to do | Where to start |
+| --- | --- |
+| Organize a project | [Files](#files) · [Mind maps and flowcharts](#mind-maps-and-flowcharts) |
+| Create artwork | [Bitmap and vector drawing](#painting-and-drawing) · [3D modeling and animation](#3d-modeling-and-animation) |
+| Make a video | [Record](#screen-recording-windows) · [Edit](#video-editing) · [Stream](#live-streaming-windows) |
+| Get everyday work done | [Documents, spreadsheets, slides and PDFs](#office-documents) · [Mail and translation](#mail-and-translation) · [Keyboard shortcuts](#keyboard-and-shortcuts) |
+| Work with AI | [Local models](#local-models) · [Control the app over MCP](#ai-control-over-mcp) |
+
+## Edit once, update everywhere
+
+Design a festival logo on the canvas and add it as a smart object to your planning board and video trailer.
+Change the colors on the canvas and both copies update. You can skip exporting a new image and replacing it in each project.
 
 <p align="center"><img src="docs/demos/linked.webp" alt="A poster canvas shown on a mind map: a badge drawn on the canvas appears on the map at once"></p>
 
-A canvas shown on a mind map, drawn over a video or pasted into another canvas stays linked to it: draw on the canvas
-and every place that shows it follows. Every animation on this page was recorded by Btelo Forge itself while an AI
-drove it over MCP, then cut, sped up and exported as WebP by Btelo Forge.
+For the WebP demos below, an AI operated Btelo Forge over MCP. Forge recorded, edited and exported the clips.
 
 ## Video editing
 
@@ -58,6 +71,8 @@ drove it over MCP, then cut, sped up and exported as WebP by Btelo Forge.
     <td><img src="docs/screenshots/en-export.jpg" alt="Export presets"></td>
   </tr>
 </table>
+
+Use a private link on your local network to watch or download exports on your phone and send clips back to your computer.
 
 ## Painting and drawing
 
@@ -101,6 +116,13 @@ drove it over MCP, then cut, sped up and exported as WebP by Btelo Forge.
     <td><img src="docs/screenshots/en-style.jpg" alt="The Layer Style dialog"></td>
   </tr>
 </table>
+
+## 3D modeling and animation
+
+- Open and save GLB, glTF and FBX files. Edit vertices, edges and faces with extrude, inset, bevel, loop cut, bridge, mirror and subdivision.
+- Mark seams, unwrap UVs and paint textures directly on the model or in the layered canvas editor.
+- Bind a skeleton, paint weights and animate poses with keyframes and inverse kinematics.
+- Preview the model under five preset skies or your own HDR environment. Render bounced light with GPU path tracing through WebGPU.
 
 ## Office documents
 
@@ -193,10 +215,12 @@ drove it over MCP, then cut, sped up and exported as WebP by Btelo Forge.
 
 ## AI control over MCP
 
-- A built-in MCP server lets Claude, Codex, Cursor or any MCP client do what you can do with the mouse: edit videos,
-  paint and draw on canvases, build and keep up mind maps, record the screen, and look at the result.
-- Each kind of work has its own server — video editing, drawing, mind maps, recording, or everything — so an AI hears only
-  about the tools it needs. Settings copies the setup for it, ready to paste.
+Copy the MCP configuration from Settings into a client such as Codex, Claude or Cursor. Choose a server for video editing, drawing, mind maps, recording or Office documents, or connect to all tools at once.
+
+Try this prompt with all tools connected.
+
+> Create a festival mind map with branches for stage production, promotion and tickets. Then create a budget spreadsheet with quantity, unit cost and subtotal columns for each team. Use formulas to calculate the total.
+
 - Music sites, speech models, streaming platforms and the ffmpeg download source are plain JSON that an AI (or you,
   in Settings) can change. Stream keys given to an AI are stored encrypted and never shown to it again.
 
@@ -207,44 +231,41 @@ drove it over MCP, then cut, sped up and exported as WebP by Btelo Forge.
   </tr>
 </table>
 
-## Also
+## Local models
 
-- Local models, a tool opened from the start page: a chat window like ChatGPT's, with Qwen3, Gemma 3, Phi-4 mini and
-  Llama 3.2 running on your own computer through llama.cpp (Vulkan on NVIDIA, AMD and Intel graphics cards, or the
-  processor), and with Gemini, Grok, DeepSeek and Qwen online using your own API key, which is kept sealed for your
-  Windows account. A model downloads the first time it is used, resuming after an interruption, and is loaded, switched
-  and unloaded from the chat; while it is loaded the disk, memory, processor, graphics processor and video memory it
-  takes are shown. Settings → AI models lists every model of the app, including the voice-over and subtitle ones, with
-  whether it runs and what it costs. Answers stream in, thinking models show their thinking apart, and conversations are
-  kept on this computer. The list of models, engines and services is a JSON configuration (Settings → Extensions, or
-  `ai_models` over MCP).
-- A 3D tool opened from the start page, for making and changing assets: .glb, .gltf and .fbx files open and save (FBX written
-  and checked against Blender both ways). Points, edges and faces are edited with extrude, inset, bevel, loop cut, bridge,
-  mirror and subdivision; seams, unwrapping and a UV editor lay out textures, which you paint on the model, or in the drawing
-  tool with all its layers. Bones are made and bound, weights painted, poses keyed on a timeline, with IK. Five skies or your
-  own, and a path traced view with light that bounces, which runs on your graphics card through WebGPU.
-- Keyboard rules, a tool opened from the start page and off until you turn them on: one line each, such as `CapsLock -> Esc`,
-  `Ctrl+Alt+T -> open "wt.exe"` or `;mail => me@example.com`, working in every program. Example buttons add a rule to
-  change, key names complete as you type, a mistake is pointed out when saving, and saved rules apply at once; an AI
-  can change them over MCP. The same tab writes registry remaps as SharpKeys does, taking effect after a restart,
-  or hidutil remaps on macOS, with nothing running.
-- Keyboard shortcuts chosen in Settings for each kind of work on its own: general, video editing, drawing and
-  recording.
-- Your phone can play and download exports, and send clips back to the computer, over the local network with a
-  private link.
-- A window in the background uses no processor time: nothing is drawn or checked until something changes.
+- Open **Local models** to download a model and chat on your computer. Switch or unload models from the chat.
+  Conversations stay on your computer.
+- Browse models for text, images, speech and video. **Settings → AI models** shows download sizes, running models and resource usage.
+- You can also connect an online provider with your own API key. When you choose an online model, the app sends requests to that provider.
+- Edit the list of models, engines and services in **Settings → Extensions** or through the `ai_models` configuration over MCP.
+
+## Mail and translation
+
+- **Mail** brings multiple accounts into one inbox. Search, star, compose and reply. You can ask a local model to sort messages by priority. If you choose an online model for analysis, the provider receives the message content.
+- **Account setup** uses IMAP and SMTP. Some providers require an app password. Outlook accounts are currently unsupported.
+- **Translate on screen (Windows)** explains a word in context when you point at it on a web page, in a PDF, in an image or in a video. Listen to the pronunciation or revisit words in your lookup history.
+
+## Keyboard and shortcuts
+
+Open **Remap the keyboard** and enter one rule per line. Global rules start disabled. Turn them on to use them across applications.
+
+| Rule | Effect |
+| --- | --- |
+| `CapsLock -> Esc` | Use Caps Lock as Escape |
+| `Ctrl+Alt+T -> open "wt.exe"` | Launch Windows Terminal |
+| `;mail => me@example.com` | Expand an abbreviation into an email address |
+
+Customize general, editing, drawing and recording shortcuts separately in Settings. System remaps use the registry on Windows (restart to apply) and `hidutil` on macOS.
 
 ## Download
 
 | System | File |
 | --- | --- |
-| Windows 10 / 11, x64 | `btelo-forge-windows-amd64.zip` |
-| Windows on ARM | `btelo-forge-windows-arm64.zip` |
-| macOS 11+, Apple silicon and Intel (experimental) | `btelo-forge-macos.zip` |
+| Windows 10 / 11, x64 | [`btelo-forge-windows-amd64.zip`](https://github.com/btelolabs/btelo-forge/releases/latest/download/btelo-forge-windows-amd64.zip) |
+| Windows on ARM | [`btelo-forge-windows-arm64.zip`](https://github.com/btelolabs/btelo-forge/releases/latest/download/btelo-forge-windows-arm64.zip) |
+| macOS 11+, Apple silicon and Intel (experimental) | [`btelo-forge-macos.zip`](https://github.com/btelolabs/btelo-forge/releases/latest/download/btelo-forge-macos.zip) |
 
-There is nothing else to install. The app uses its own ffmpeg, so that recording, streaming and exporting work the
-same on every computer: a static build is downloaded once into the app's own folder (Settings → Extensions → ffmpeg
-can allow the one installed on the computer instead). The macOS app is signed and notarised by Apple. On macOS, AI subtitles use `whisper-cli` from
+Forge downloads FFmpeg once for media work. To use an existing installation, open **Settings → Extensions → ffmpeg**. The macOS app is signed and notarised by Apple. On macOS, AI subtitles use `whisper-cli` from
 Homebrew, and voice-overs the macOS download of [audio.cpp](https://github.com/0xShug0/audio.cpp/releases) (or, for
 Breeze, a `breeze-server` built from [Breeze-TTS-2.cpp](https://github.com/HoppouAI/Breeze-TTS-2.cpp)) on the PATH.
 
@@ -254,8 +275,7 @@ the installed copy, and the app restarts as the new version once recording, stre
 ended. On macOS this needs the app in a folder you can change, such as Applications.
 
 Btelo Forge was called Btelo Video Cut; releases up to 0.1.3 carry that name (`btelo-cut-*.zip`). Its settings,
-unfinished edits and downloads move over the first time Btelo Forge runs. On macOS the app has a new identity, so it
-asks again for permission to record the screen.
+unfinished edits and downloads move over the first time Btelo Forge runs.
 
 ## Build
 
