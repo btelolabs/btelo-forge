@@ -8,6 +8,14 @@
   tab into the editor. Only where editing was asked for (the editor's list and dialog, a drop on an edit, MCP) does a
   video open in the editor at once. Measured with `FORGE_VIDEO=<file> go test ./internal/ui -run TestRealVideoPlays`;
   the graphics card's decoders were slower than ffmpeg's own here, as each picture is copied back before scaling.
+  Its pictures come through `proc.StartPiped`, whose pipe holds a megabyte: the one Go makes lets half as many through.
+- ffmpeg pauses the source of any stream more than 100 ms ahead of the last one, and `ddagrab` then grabs in bursts. Sound
+  reaches a recording later than that, so `soundLeadArgs` has its timestamps run ahead until it is encoded and a bitstream
+  filter sets them right; check a change there with `FORGE_SYNC_CLIP=<clip> go test ./internal/capture -run TestSoundStays`.
+- A screenshot of whole displays comes from the graphics card (`internal/capture/duplicate_windows.go`, DXGI Desktop Duplication; 20 ms for two displays of
+  3440x1440 against 75 with GDI), each display through a device kept from `WarmScreenshots` on, and from GDI for a display the card cannot give (turned, HDR,
+  no answer in 50 ms, devices not ready). All frames are taken before the first is handed over, so popups on every display are kept; the picker opens over the
+  pointer's display first (`pickFrozen`) and the others join (`addPickScreen`, `OverlayOptions.Waits`). The first frame can be black, with `LastPresent` 0.
 - Music sites, speech engines/models and streaming platforms are JSON (`internal/library/sources.json`,
   `internal/transcribe/models.json`, `internal/capture/platforms.json`), editable in Settings → Extensions and
   through the MCP tools `get_config` / `set_config` / `reset_config`. Add a site, model or platform by changing the
@@ -87,7 +95,8 @@
 - Select Subject and Remove Background ask a model of kind `matting`, whose engine is this program in `-matting-server` mode (`internal/matting`, ONNX Runtime without cgo; the function table places come from `onnxruntime_c_api.h`, so update them with the runtime in `models.json`). `TestRealModel` runs it with `FORGE_ORT` and `FORGE_MATTING_MODEL` set. Windows only for now.
 - The 3D tool (`internal/scene3d`, `internal/render3d`, `internal/ui/model*.go`): an asset is data shaped after glTF, drawn
   through the adapter `gpu.Device` (`internal/gpu`, implemented on WebGPU in `internal/gpu/wgpu`), so a Vulkan implementation
-  can sit beside it; shaders are WGSL. Windows uses the library's Vulkan side, as its DirectX 12 side refuses the shaders.
+  can sit beside it; shaders are WGSL. The library neither keeps a pipeline's layout alive (released early, every pass quietly does nothing) nor makes the card
+  wait for a written storage buffer; `internal/gpu/wgpu` does both, held to by its tests. Windows uses the library's Vulkan side, as its DirectX 12 side refuses the shaders.
   Modelling works on `scene3d.EditMesh`, polygons with vertices welded and seams kept in the corners; a change is one undo step of
   a whole copy, and `Bake` turns it back into parts, keeping the file's normals for what did not move.
   FBX (`scene3d/fbx*.go`, read and written in pure Go) is checked against Blender in both directions, as writing and reading

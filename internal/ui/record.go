@@ -10,7 +10,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/btelolabs/btelo-forge/internal/capture"
@@ -31,8 +30,10 @@ type recorderHost interface {
 
 // recordSettings are the choices in the recording dialog, kept between runs.
 type recordSettings struct {
-	Display      string `json:"display"` // capture.Display.Key; "" or a missing one records the main screen
-	FPS          int    `json:"fps"`
+	Display string `json:"display"` // capture.Display.Key; "" or a missing one records the main screen
+	// FPS is 60 by default, as 30 pictures a second look choppy beside the screen itself, and named anew so that the old
+	// default, 30, is not carried over. Recording on the processor keeps to 30 whatever is chosen.
+	FPS          int    `json:"frameRate"`
 	Cursor       bool   `json:"cursor"`
 	SystemAudio  bool   `json:"systemAudio"`
 	Microphone   bool   `json:"microphone"`
@@ -48,7 +49,7 @@ type recordSettings struct {
 }
 
 func defaultRecordSettings() recordSettings {
-	return recordSettings{FPS: 30, Cursor: true, SystemAudio: true}
+	return recordSettings{FPS: 60, Cursor: true, SystemAudio: true}
 }
 
 var recordRates = []int{30, 60}
@@ -148,6 +149,9 @@ func (a *App) refreshRecordingDevices() {
 	})
 }
 
+// warmScreenshots gets the system ready to take a screenshot; tests, which use no such thing, leave it out.
+var warmScreenshots = capture.WarmScreenshots
+
 // checkRecording finds out, once, whether and what this computer can record: the Windows version, the displays and
 // microphones, then the encoder for the chosen display once ffmpeg is ready. It runs when the app has found ffmpeg,
 // so the controls can tell before they are used.
@@ -177,6 +181,9 @@ func (a *App) checkRecording() {
 			}
 			a.probeEncoder()
 		})
+		if err == nil {
+			warmScreenshots()
+		}
 	})
 }
 
@@ -828,9 +835,11 @@ const (
 // shotTargets are the targets of the screenshot hotkeys, from hotkeyScreenshot on.
 var shotTargets = [...]shotTarget{shotClipboard, shotFile, shotPath}
 
-// screenshotRegion captures a frozen desktop snapshot across every display (plus window/popup rects for auto-snap)
-// BEFORE opening or activating any picker overlay, so focused windows, popups, dropdowns and hover states are
-// preserved intact. Confirming crops directly from the frozen frame (<1ms) and writes/copies asynchronously.
+// screenshotRegion captures a frozen desktop snapshot of every display (plus window/popup rects for auto-snap) and
+// opens the picker over the one under the pointer as soon as its picture is there; the others follow. Where the
+// system takes them all at once, that is before any picker opens or is activated, so focused windows, popups,
+// dropdowns and hover states are preserved intact on all of them. Confirming crops directly from the frozen frame
+// (<1ms) and writes/copies asynchronously.
 func (a *App) screenshotRegion(to shotTarget) {
 	r := &a.rec
 	host := a.recorder()
@@ -859,6 +868,7 @@ func (a *App) screenshotRegion(to shotTarget) {
 		host.ExcludeFromCapture(true)
 	}
 	r.shooting = true
+	pointer := a.host.(overlayHost).Pointer()
 	cachedDisplays := slices.Clone(r.displays)
 	a.background(func(ctx context.Context) {
 		displays := cachedDisplays
@@ -867,74 +877,68 @@ func (a *App) screenshotRegion(to shotTarget) {
 				displays = fresh
 			}
 		}
-		var (
-			imgs    []*image.RGBA
-			dimImgs []*image.RGBA
-			grabErr error
-			windows []capture.WindowRect
-			wg      sync.WaitGroup
-		)
-		wg.Add(2)
-		go func() {
-			defer wg.Done()
-			imgs, dimImgs, grabErr = capture.GrabDisplaysWithDimmed(ctx, displays, s.Cursor, hide)
-		}()
-		go func() {
-			defer wg.Done()
-			windows = capture.Windows()
-		}()
-		wg.Wait()
-
-		var snaps, dimmed map[string]*image.RGBA
-		if grabErr == nil {
-			snaps = make(map[string]*image.RGBA, len(displays))
-			for i, d := range displays {
-				if i < len(imgs) && imgs[i] != nil {
-					snaps[d.Key()] = imgs[i]
-				}
-			}
-			if len(dimImgs) == len(displays) {
-				dimmed = make(map[string]*image.RGBA, len(displays))
-				for i, d := range displays {
-					if dimImgs[i] != nil {
-						dimmed[d.Key()] = dimImgs[i]
-					}
-				}
-			} else {
-				dimmed = dimSnapshots(snaps)
-			}
+		// The display under the pointer comes first, and its picker opens without waiting for the others.
+		order := slices.Clone(displays)
+		if i := slices.IndexFunc(order, func(d capture.Display) bool { return pointer.In(displayBounds(d)) }); i > 0 {
+			order = slices.Insert(slices.Delete(order, i, i+1), 0, displays[i])
 		}
+		windows := make(chan []capture.WindowRect, 1)
+		go func() { windows <- capture.Windows() }()
+		var p *regionPick
+		err := capture.GrabDisplays(ctx, order, s.Cursor, hide, func(i int, snap, dimmed *image.RGBA, err error) {
+			if dimmed == nil {
+				dimmed = dimSnapshot(snap)
+			}
+			if i > 0 {
+				a.post(func() { a.addPickScreen(p, order[i], snap, dimmed) })
+				return
+			}
+			on := <-windows
+			a.post(func() {
+				r.shooting = false
+				if err != nil {
+					a.toast(a.u.tf("The screenshot could not be taken: %s", a.describe(err)), true)
+					return
+				}
+				r.displays = displays
+				p = a.pickFrozen(order[0], snap, dimmed, on, to)
+			})
+		})
 		a.post(func() {
 			if hide {
 				host.ExcludeFromCapture(false)
 			}
-			r.shooting = false
-			if grabErr != nil {
-				a.toast(a.u.tf("The screenshot could not be taken: %s", a.describe(grabErr)), true)
-				return
+			if err != nil {
+				r.shooting = false
+				a.toast(a.u.tf("The screenshot could not be taken: %s", a.describe(err)), true)
 			}
-			if len(displays) > 0 {
-				r.displays = displays
-			}
-			a.pickRegionWith(a.shotPick(to), pickOptions{snaps: snaps, dimmed: dimmed, windows: windows}, func(d capture.Display, region image.Rectangle, ok bool) {
-				if !ok {
-					return
-				}
-				if snap := snaps[d.Key()]; snap != nil {
-					a.finishFrozenScreenshot(d, snap, region, to, func(shot shotTaken, err error) {
-						if err == nil {
-							a.showShotNotice(d, to, shot)
-						}
-					})
-					return
-				}
-				a.takeScreenshot(d, region, to, func(shot shotTaken, err error) {
-					if err == nil {
-						a.showShotNotice(d, to, shot)
-					}
-				})
-			})
 		})
+	})
+}
+
+// pickFrozen opens the region picker of a screenshot over display d, frozen as snap, and takes the screenshot from
+// what it shows; addPickScreen adds the other displays. It is nil when no picker could be opened.
+func (a *App) pickFrozen(d capture.Display, snap, dimmed *image.RGBA, windows []capture.WindowRect, to shotTarget) (p *regionPick) {
+	key := d.Key()
+	opts := pickOptions{snaps: map[string]*image.RGBA{key: snap}, dimmed: map[string]*image.RGBA{key: dimmed}, windows: windows, first: &d}
+	return a.pickRegionWith(a.shotPick(to), opts, func(d capture.Display, region image.Rectangle, ok bool) {
+		if !ok {
+			return
+		}
+		notice := func(shot shotTaken, err error) {
+			if err == nil {
+				a.showShotNotice(d, to, shot)
+			}
+		}
+		from := snap
+		if d.Key() != key {
+			from = p.snapOf(d)
+		}
+		if from != nil {
+			a.finishFrozenScreenshot(d, from, region, to, notice)
+			return
+		}
+		a.takeScreenshot(d, region, to, notice)
 	})
 }
 

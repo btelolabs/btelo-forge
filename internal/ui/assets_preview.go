@@ -569,7 +569,7 @@ func (a *App) drawMediaPreview(id string, r gfx.Rect) {
 		}
 	} else {
 		fit := fitRect(view, float32(p.proj.Canvas.Width), float32(p.proj.Canvas.Height))
-		p.playSize = evenSize(fit)
+		p.playSize = evenSize(fit, maxPreviewWidth)
 		u.c.Fill(fit, colBlack)
 		var img *image.RGBA
 		if playing {
@@ -652,7 +652,7 @@ func (a *App) fetchPreviewStill(fit gfx.Rect) {
 	if p.kind == assets.Edit || p.stillBusy || p.still != nil && p.stillAt == p.at {
 		return
 	}
-	size := evenSize(fit)
+	size := evenSize(fit, maxPreviewWidth)
 	path, at, gen := p.path, min(p.at, max(p.length-0.05, 0)), p.gen
 	if at == 0 {
 		at = math.Min(p.length*0.1, 10) // the same picture the grid shows

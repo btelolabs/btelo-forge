@@ -576,7 +576,7 @@ func (a *App) drawMoviePicture(m *movieDoc, view gfx.Rect) {
 		return
 	}
 	fit := fitRect(view, float32(m.info.Width), float32(m.info.Height))
-	want := evenSize(fit)
+	want := evenSize(fit, math.Inf(1))
 	if want != m.playSize {
 		m.playSize, m.sizedAt = want, time.Now()
 	}

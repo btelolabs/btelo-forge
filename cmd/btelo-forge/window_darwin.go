@@ -109,7 +109,7 @@ func (h macWindow) SetHotkeys(keys []ui.Hotkey) []error {
 
 // OpenOverlay opens a transparent borderless always-on-top panel over the screen.
 func (h macWindow) OpenOverlay(o ui.OverlayOptions) (ui.Overlay, error) {
-	ov, err := mac.OpenOverlay(mac.OverlayOptions{Bounds: o.Bounds, Activate: o.Activate, ClickThrough: o.ClickThrough, Excluded: o.Excluded})
+	ov, err := mac.OpenOverlay(mac.OverlayOptions{Bounds: o.Bounds, Activate: o.Activate, Waits: o.Waits, ClickThrough: o.ClickThrough, Excluded: o.Excluded})
 	if err != nil {
 		return nil, err
 	}

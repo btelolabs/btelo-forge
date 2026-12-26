@@ -278,8 +278,8 @@ func TestDarwinPermissionPreflightDoesNotHang(t *testing.T) {
 		if _, err := GrabScreenshot(context.Background(), d, image.Rect(0, 0, 100, 100), false, false); !errors.Is(err, ErrScreenPermission) {
 			t.Errorf("GrabScreenshot without permission: got %v, want ErrScreenPermission", err)
 		}
-		if _, err := GrabDisplays(context.Background(), []Display{d}, false, false); !errors.Is(err, ErrScreenPermission) {
-			t.Errorf("GrabDisplays without permission: got %v, want ErrScreenPermission", err)
+		if _, err := grabDisplays([]Display{d}, false, false); !errors.Is(err, ErrScreenPermission) {
+			t.Errorf("grabDisplays without permission: got %v, want ErrScreenPermission", err)
 		}
 		if err := Screenshot(context.Background(), d, image.Rect(0, 0, 100, 100), false, filepath.Join(t.TempDir(), "s.png")); !errors.Is(err, ErrScreenPermission) {
 			t.Errorf("Screenshot without permission: got %v, want ErrScreenPermission", err)

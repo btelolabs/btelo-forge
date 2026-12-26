@@ -1,6 +1,7 @@
 package capture
 
 import (
+	"image"
 	"sync"
 	"unsafe"
 )
@@ -64,6 +65,28 @@ func bgraToRGBAAndDim(dst, dim, src []byte) {
 		go func() {
 			defer wg.Done()
 			convert(d[from:to], m[from:to], s[from:to])
+		}()
+	}
+	wg.Wait()
+}
+
+// bgraRowsToRGBAAndDim is bgraToRGBAAndDim for rows of BGRA stride bytes apart, as a graphics card lays them out.
+func bgraRowsToRGBAAndDim(dst, dim *image.RGBA, src []byte, stride int) {
+	w, h := dst.Rect.Dx(), dst.Rect.Dy()
+	if stride == w*4 {
+		bgraToRGBAAndDim(dst.Pix, dim.Pix, src)
+		return
+	}
+	step := max(1<<18/max(w, 1), 1)
+	var wg sync.WaitGroup
+	for from := 0; from < h; from += step {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for y := from; y < min(from+step, h); y++ {
+				at := y * dst.Stride
+				bgraToRGBAAndDim(dst.Pix[at:at+w*4], dim.Pix[at:at+w*4], src[y*stride:])
+			}
 		}()
 	}
 	wg.Wait()

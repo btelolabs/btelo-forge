@@ -58,7 +58,7 @@ func grabScreen(d Display, area image.Rectangle, cursor, flush bool) (*image.RGB
 
 // grabDisplays captures all displays concurrently using one SCShareableContent lookup and parallel SCScreenshotManager
 // requests + SIMD vImage BGRA→RGBA conversion.
-func grabDisplays(_ context.Context, displays []Display, cursor, flush bool) ([]*image.RGBA, error) {
+func grabDisplays(displays []Display, cursor, flush bool) ([]*image.RGBA, error) {
 	if !isAppBundle() && !hasScreenPermission() {
 		return nil, ErrScreenPermission
 	}
@@ -116,7 +116,17 @@ func grabDisplays(_ context.Context, displays []Display, cursor, flush bool) ([]
 	}
 }
 
-func grabDisplaysWithDim(ctx context.Context, displays []Display, cursor, flush bool) ([]*image.RGBA, []*image.RGBA, error) {
-	imgs, err := grabDisplays(ctx, displays, cursor, flush)
-	return imgs, nil, err
+// grabEach hands over what grabDisplays took of all displays at once.
+func grabEach(_ context.Context, displays []Display, cursor, flush bool, got func(i int, snap, dimmed *image.RGBA, err error)) {
+	imgs, err := grabDisplays(displays, cursor, flush)
+	for i := range displays {
+		if err != nil {
+			got(i, nil, nil, err)
+			continue
+		}
+		got(i, imgs[i], nil, nil)
+	}
 }
+
+// WarmScreenshots has nothing to get ready: ScreenCaptureKit is quick from the first.
+func WarmScreenshots() {}

@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"sync"
 	"syscall"
+	"time"
 	"unsafe"
 )
 
@@ -285,20 +286,23 @@ func (w *Window) Poll() bool {
 	return !w.closed
 }
 
-// Wait blocks until input arrives, Wake is called, or timeoutMillis passes.
-// Forever is a Wait timeout that waits for input or Wake only.
-const Forever = 0xffffffff
-
-func (w *Window) Wait(timeoutMillis uint32) {
-	const allInput, inputAvailable = 0x04ff, 0x0004
-	if timer := preciseTimer(); timer != 0 && timeoutMillis != Forever {
-		due := -int64(timeoutMillis) * 10000 // in units of 100ns, from now
+// Wait blocks until input arrives, Wake is called, or timeout passes; a negative timeout waits for input or Wake only.
+// It never ends early: what a playing video waits for is due at the timeout, and a millisecond before it the window
+// would be drawn for nothing.
+func (w *Window) Wait(timeout time.Duration) {
+	const allInput, inputAvailable, forever = 0x04ff, 0x0004, 0xffffffff
+	if timeout < 0 {
+		msgWait.Call(0, 0, forever, allInput, inputAvailable)
+		return
+	}
+	if timer := preciseTimer(); timer != 0 {
+		due := -max(int64((timeout+99)/100), 1) // in units of 100ns, from now
 		if ok, _, _ := setTimer.Call(timer, uintptr(unsafe.Pointer(&due)), 0, 0, 0, 0); ok != 0 {
-			msgWait.Call(1, uintptr(unsafe.Pointer(&timer)), uintptr(Forever), allInput, inputAvailable)
+			msgWait.Call(1, uintptr(unsafe.Pointer(&timer)), forever, allInput, inputAvailable)
 			return
 		}
 	}
-	msgWait.Call(0, 0, uintptr(timeoutMillis), allInput, inputAvailable)
+	msgWait.Call(0, 0, uintptr((timeout+time.Millisecond-1)/time.Millisecond), allInput, inputAvailable)
 }
 
 // preciseTimer is a timer that keeps to the millisecond: a plain wait ends on the system's tick, so that 16ms takes 31

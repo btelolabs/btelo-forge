@@ -5,6 +5,8 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"runtime"
+	"sync"
 
 	"golang.org/x/image/draw"
 )
@@ -627,10 +629,32 @@ func (s *Scaler) Scaled(src *image.RGBA, w, h int) *image.RGBA {
 		if s.out == nil || s.out == s.src || s.out.Rect.Dx() != w || s.out.Rect.Dy() != h {
 			s.out = image.NewRGBA(image.Rect(0, 0, w, h))
 		}
-		draw.ApproxBiLinear.Scale(s.out, s.out.Rect, src, src.Rect, draw.Src, nil)
+		scaleBands(s.out, src)
 	}
 	s.src, s.w, s.h = src, w, h
 	return s.out
+}
+
+// scaleBands resizes src to fill dst, bands of rows at a time on every processor: a playing video resized for each of
+// its pictures has a few milliseconds for one, and one processor takes 90 for a wide window's. Each band samples as a
+// part of the whole picture, so the bands meet without a seam.
+func scaleBands(dst, src *image.RGBA) {
+	const minRows = 64
+	h := dst.Rect.Dy()
+	bands := min(runtime.GOMAXPROCS(0), h/minRows)
+	if bands <= 1 {
+		draw.ApproxBiLinear.Scale(dst, dst.Rect, src, src.Rect, draw.Src, nil)
+		return
+	}
+	var wg sync.WaitGroup
+	for i := range bands {
+		band := dst.Rect
+		band.Min.Y, band.Max.Y = dst.Rect.Min.Y+h*i/bands, dst.Rect.Min.Y+h*(i+1)/bands
+		wg.Go(func() {
+			draw.ApproxBiLinear.Scale(dst.SubImage(band).(*image.RGBA), dst.Rect, src, src.Rect, draw.Src, nil)
+		})
+	}
+	wg.Wait()
 }
 
 // Mix interpolates two colours.

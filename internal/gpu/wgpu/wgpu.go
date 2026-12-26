@@ -143,6 +143,11 @@ func (d *device) Buffer(b gpu.BufferDesc) (gpu.Buffer, error) {
 			u |= m.to
 		}
 	}
+	// The library makes the card wait for a written buffer only when it is of a kind it reads as vertices, indices or
+	// uniforms, and leaves out storage: work right after the write could read what was there before.
+	if written := gpu.BufferStorage | gpu.BufferCopyDst; b.Usage&written == written {
+		u |= gogpu.BufferUsageUniform
+	}
 	return handle[gpu.Buffer](d.dev.CreateBuffer(&gogpu.BufferDescriptor{Label: b.Label, Size: b.Size, Usage: u}))
 }
 
@@ -276,7 +281,6 @@ func (d *device) Pipeline(p gpu.PipelineDesc) (gpu.Pipeline, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer layout.Release()
 	shader := p.Shader.(*gogpu.ShaderModule)
 	var attrs []gputypes.VertexAttribute
 	for _, a := range p.Attrs {
@@ -329,7 +333,35 @@ func (d *device) Pipeline(p gpu.PipelineDesc) (gpu.Pipeline, error) {
 		desc.DepthStencil = &gogpu.DepthStencilState{Format: gputypes.TextureFormatDepth32Float, DepthWriteEnabled: s.Write, DepthCompare: compare,
 			DepthBias: s.Bias, DepthBiasSlopeScale: s.SlopeBias, DepthBiasClamp: s.BiasClamped}
 	}
-	return handle[gpu.Pipeline](d.dev.CreateRenderPipeline(desc))
+	made, err := d.dev.CreateRenderPipeline(desc)
+	if err != nil {
+		layout.Release()
+		return nil, err
+	}
+	return &pipeline{made, layout}, nil
+}
+
+// pipeline and computePipeline keep their layout until they are released themselves: the library binds every group through
+// the layout's Vulkan handle and does not hold on to it. With the layout gone the driver may bind nothing, and every
+// pass of the process then quietly works on nothing, depending on what took the handle's memory.
+type pipeline struct {
+	p      *gogpu.RenderPipeline
+	layout *gogpu.PipelineLayout
+}
+
+func (p *pipeline) Release() {
+	p.p.Release()
+	p.layout.Release()
+}
+
+type computePipeline struct {
+	p      *gogpu.ComputePipeline
+	layout *gogpu.PipelineLayout
+}
+
+func (p *computePipeline) Release() {
+	p.p.Release()
+	p.layout.Release()
 }
 
 func (d *device) ComputePipeline(p gpu.ComputeDesc) (gpu.ComputePipeline, error) {
@@ -341,8 +373,12 @@ func (d *device) ComputePipeline(p gpu.ComputeDesc) (gpu.ComputePipeline, error)
 	if err != nil {
 		return nil, err
 	}
-	defer layout.Release()
-	return handle[gpu.ComputePipeline](d.dev.CreateComputePipeline(&gogpu.ComputePipelineDescriptor{Label: p.Label, Layout: layout, Module: p.Shader.(*gogpu.ShaderModule), EntryPoint: p.Entry}))
+	made, err := d.dev.CreateComputePipeline(&gogpu.ComputePipelineDescriptor{Label: p.Label, Layout: layout, Module: p.Shader.(*gogpu.ShaderModule), EntryPoint: p.Entry})
+	if err != nil {
+		layout.Release()
+		return nil, err
+	}
+	return &computePipeline{made, layout}, nil
 }
 
 func (d *device) WriteBuffer(b gpu.Buffer, offset uint64, data []byte) error {
@@ -450,7 +486,7 @@ func (e *encoder) fresh() bool {
 
 type computePass struct{ p *gogpu.ComputePassEncoder }
 
-func (p *computePass) SetPipeline(l gpu.ComputePipeline) { p.p.SetPipeline(l.(*gogpu.ComputePipeline)) }
+func (p *computePass) SetPipeline(l gpu.ComputePipeline) { p.p.SetPipeline(l.(*computePipeline).p) }
 func (p *computePass) SetBindGroup(i uint32, g gpu.BindGroup) {
 	p.p.SetBindGroup(i, g.(*gogpu.BindGroup), nil)
 }
@@ -510,7 +546,7 @@ func (e *encoder) Submit() error {
 
 type pass struct{ p *gogpu.RenderPassEncoder }
 
-func (p *pass) SetPipeline(l gpu.Pipeline) { p.p.SetPipeline(l.(*gogpu.RenderPipeline)) }
+func (p *pass) SetPipeline(l gpu.Pipeline) { p.p.SetPipeline(l.(*pipeline).p) }
 func (p *pass) SetBindGroup(i uint32, g gpu.BindGroup) {
 	p.p.SetBindGroup(i, g.(*gogpu.BindGroup), nil)
 }

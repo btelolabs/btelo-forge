@@ -154,6 +154,9 @@ func displayMode(device []uint16) (x, y, w, h int, ok bool) {
 	return int(at(position)), int(at(position + 4)), int(at(width)), int(at(height)), true
 }
 
+// callProc calls p; a pointer among args is kept in place until it returns, as with object.call.
+//
+//go:uintptrescapes
 func callProc(p *syscall.LazyProc, args ...uintptr) uintptr {
 	r, _, _ := p.Call(args...)
 	return r

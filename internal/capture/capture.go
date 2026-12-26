@@ -177,6 +177,23 @@ func encodeArgs(e Encoder, fps int) []string {
 	}
 }
 
+// soundBlock is how many samples ffmpeg encodes at a time: FLAC's usual 4096 would hold the sound back another 85 ms.
+const soundBlock = 1024
+
+// soundLead is how far ahead ffmpeg is told the sound is while it schedules its work, in seconds: about how late the
+// sound reaches the file, which is the mixer's latency and two blocks, one being read and one being encoded.
+const soundLead = float64(mixLatency+2*soundBlock) / sampleRate
+
+// soundLeadArgs keep ffmpeg from holding the picture back for the sound. ffmpeg pauses the source of any stream that
+// is more than 100 ms ahead of the last one, which the sound, mixed a moment behind real time, always is: ddagrab then
+// grabbed in bursts, the same picture several times and then a jump. So the sound's timestamps run ahead by its
+// lateness until it is encoded, and the bitstream filter, which ffmpeg applies after its scheduling, sets them right
+// for the file.
+func soundLeadArgs() []string {
+	lead := strconv.FormatFloat(soundLead, 'f', 6, 64)
+	return []string{"-af", "asetpts=PTS+" + lead + "/TB", "-bsf:a", "setts=ts=TS-" + lead + "/TB"}
+}
+
 // recordArgs is the whole ffmpeg command line of one segment; audio is the address ffmpeg reads the mixed sound
 // from, or "" for none.
 func recordArgs(o Options, t0 int64, audio, out string) []string {
@@ -190,7 +207,9 @@ func recordArgs(o Options, t0 int64, audio, out string) []string {
 	args = append(args, "-filter_complex", graph, "-map", "[v]")
 	if audio != "" {
 		// Segments keep the sound lossless: it is cut to the sample and encoded once, when they are joined.
-		args = append(args, "-map", "0:a", "-c:a", "flac")
+		args = append(args, "-map", "0:a")
+		args = append(args, soundLeadArgs()...)
+		args = append(args, "-c:a", "flac", "-frame_size", strconv.Itoa(soundBlock))
 	}
 	args = append(args, "-fps_mode", "passthrough")
 	args = append(args, encodeArgs(o.Encoder, o.fps())...)

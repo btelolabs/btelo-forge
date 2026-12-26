@@ -44,6 +44,15 @@ func solidSnap(w, h int, bg color.RGBA, spot image.Rectangle, fg color.RGBA) *im
 	return img
 }
 
+// dimSnapshots darkens every snapshot.
+func dimSnapshots(snaps map[string]*image.RGBA) map[string]*image.RGBA {
+	out := map[string]*image.RGBA{}
+	for key, snap := range snaps {
+		out[key] = dimSnapshot(snap)
+	}
+	return out
+}
+
 func TestFrozenPickerDirtyRectsLoupeAndColorCopy(t *testing.T) {
 	x, d := syntheticPickerHarness(t)
 	a, h := x.a, x.h
@@ -401,5 +410,95 @@ func TestLivePickerIncrementalDirtyAndOverlayTickOnly(t *testing.T) {
 	o.queued = append(o.queued, Input{X: 430, Y: 420, Keys: []Key{{Code: keyEscape}}})
 	if skipped, _ := a.OverlayTickOnly(&in, false); skipped || !done {
 		t.Fatalf("after Esc: skipped=%v done=%v, want skipped=false done=true", skipped, done)
+	}
+}
+
+// A screenshot's picker opens over the display under the pointer at once; the other display joins without taking the
+// keyboard or disturbing a region already being dragged, and gives its own frozen picture.
+func TestPickerOpensUnderThePointerAndTheOtherDisplayJoins(t *testing.T) {
+	x, left := syntheticPickerHarness(t)
+	a, h := x.a, x.h
+	right := capture.Display{Device: "TEST-2", Name: "Second", X: left.Width, Width: 800, Height: 600}
+	a.rec.displays = []capture.Display{left, right}
+	h.pointer = image.Pt(10, 10) // moved away since the pictures were taken, which must not matter
+	blue, red := color.RGBA{0, 0, 200, 255}, color.RGBA{200, 0, 0, 255}
+	snapL := solidSnap(left.Width, left.Height, blue, image.Rectangle{}, color.RGBA{})
+	snapR := solidSnap(right.Width, right.Height, red, image.Rectangle{}, color.RGBA{})
+
+	p := a.pickFrozen(right, snapR, dimSnapshot(snapR), nil, shotFile)
+	if p == nil || len(h.open()) != 1 || h.open()[0].bounds != displayBounds(right) {
+		t.Fatalf("the picker did not open over the display under the pointer only: %d overlays", len(h.open()))
+	}
+	over := h.open()[0]
+	if over.opts.Waits {
+		t.Error("the display under the pointer does not have the keyboard")
+	}
+	over.queued = append(over.queued, Input{X: 100, Y: 100, Down: true, Pointer: []Pointer{{X: 100, Y: 100, Down: true}}})
+	x.frame(Input{})
+	over.mx, over.my, over.down = 200, 180, true // held there from now on
+	x.frame(Input{})
+	a.addPickScreen(p, left, snapL, dimSnapshot(snapL))
+	if len(h.open()) != 2 {
+		t.Fatalf("%d overlays after the other display joined", len(h.open()))
+	}
+	joined := h.open()[1]
+	if !joined.opts.Waits || !joined.opts.Opaque || joined.bounds != displayBounds(left) {
+		t.Errorf("the other display opened as %+v", joined.opts)
+	}
+	x.frame(Input{})
+	if joined.shown == nil || joined.shown.RGBAAt(5, left.Height-5).B == 0 {
+		t.Error("the other display does not show its frozen picture")
+	}
+	if p.region() != image.Rect(100, 100, 200, 180) || p.screens[p.on].d.Key() != right.Key() {
+		t.Fatalf("the drag became %v on %s", p.region(), p.screens[p.on].d.Key())
+	}
+	if p.snapOf(left) != snapL || p.snapOf(right) != snapR {
+		t.Error("a display gives another's picture")
+	}
+	// Escape on either closes both, and a picture that comes after that opens nothing.
+	over.queued = append(over.queued, Input{X: 200, Y: 180, Keys: []Key{{Code: keyEscape}}})
+	x.frame(Input{})
+	if len(h.open()) != 0 {
+		t.Fatalf("%d overlays left after Escape", len(h.open()))
+	}
+	a.addPickScreen(p, left, snapL, nil)
+	if len(h.open()) != 0 {
+		t.Error("a display joined a picker that was gone")
+	}
+}
+
+// A region picked on the display that joined is cut from that display's picture.
+func TestRegionFromTheJoinedDisplay(t *testing.T) {
+	x, left := syntheticPickerHarness(t)
+	a, h := x.a, x.h
+	right := capture.Display{Device: "TEST-2", X: left.Width, Width: 800, Height: 600}
+	a.rec.displays = []capture.Display{left, right}
+	snapL := solidSnap(left.Width, left.Height, color.RGBA{0, 0, 200, 255}, image.Rectangle{}, color.RGBA{})
+	snapR := solidSnap(right.Width, right.Height, color.RGBA{200, 0, 0, 255}, image.Rectangle{}, color.RGBA{})
+	p := a.pickFrozen(left, snapL, dimSnapshot(snapL), nil, shotFile)
+	a.addPickScreen(p, right, snapR, dimSnapshot(snapR))
+	joined := h.open()[1]
+	joined.queued = append(joined.queued, Input{X: 100, Y: 100, Down: true, Pointer: []Pointer{{X: 100, Y: 100, Down: true}}})
+	x.frame(Input{})
+	joined.queued = append(joined.queued, Input{X: 200, Y: 180, Down: true})
+	x.frame(Input{})
+	joined.queued = append(joined.queued, Input{X: 200, Y: 180, Pointer: []Pointer{{X: 200, Y: 180}}})
+	x.frame(Input{})
+	var shots []string
+	x.pump(20*time.Second, func() bool {
+		shots, _ = filepath.Glob(filepath.Join(a.settings.ResourceDir, "*", "*.png"))
+		return len(shots) > 0 && !a.rec.shooting
+	})
+	f, err := os.Open(shots[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	img, err := png.Decode(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r, _, b, _ := img.At(50, 40).RGBA(); img.Bounds().Dx() != 100 || img.Bounds().Dy() != 80 || r == 0 || b != 0 {
+		t.Errorf("the screenshot is %v with %v", img.Bounds(), img.At(50, 40))
 	}
 }

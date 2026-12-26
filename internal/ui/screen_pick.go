@@ -6,6 +6,7 @@ import (
 	"image/color"
 	"math"
 	"runtime"
+	"slices"
 	"sync"
 	"unsafe"
 
@@ -30,6 +31,7 @@ type pickOptions struct {
 	snaps   map[string]*image.RGBA // full-display snapshots keyed by Display.Key(); nil for live overlay
 	dimmed  map[string]*image.RGBA // pre-baked darkened copy of snaps[key]; computed lazily if missing
 	windows []capture.WindowRect   // front-to-back desktop physical rects for hover auto-snap
+	first   *capture.Display       // the one display to open over at once; addPickScreen brings the others
 }
 
 // recordPick is the purpose of picking the region to record.
@@ -121,30 +123,32 @@ func (a *App) pickRegion(what pickPurpose, done func(d capture.Display, region i
 	a.pickRegionWith(what, pickOptions{}, done)
 }
 
-// pickRegionWith opens the region picker with optional frozen snapshots and window auto-snap targets.
-func (a *App) pickRegionWith(what pickPurpose, opts pickOptions, done func(d capture.Display, region image.Rectangle, ok bool)) {
+// pickRegionWith opens the region picker with optional frozen snapshots and window auto-snap targets, and returns it,
+// or nil when it did not open.
+func (a *App) pickRegionWith(what pickPurpose, opts pickOptions, done func(d capture.Display, region image.Rectangle, ok bool)) *regionPick {
 	sc := &a.over
 	if sc.pick != nil {
-		return
+		return nil
 	}
 	focus, ok := a.pointerDisplay()
+	if opts.first != nil {
+		focus, ok = *opts.first, true
+	}
 	if !ok {
 		done(capture.Display{}, image.Rectangle{}, false)
-		return
+		return nil
 	}
 	// The display under the pointer (or the chosen display) opens last, so its window is in front with the keyboard.
 	order := make([]capture.Display, 0, len(a.rec.displays))
 	for _, d := range a.rec.displays {
-		if d.Key() != focus.Key() {
+		if opts.first == nil && d.Key() != focus.Key() {
 			order = append(order, d)
 		}
 	}
 	order = append(order, focus)
 	p := &regionPick{what: what, windows: opts.windows, done: done}
 	for _, d := range order {
-		key := d.Key()
-		hasSnap := opts.snaps != nil && opts.snaps[key] != nil
-		s, err := a.openSurface(OverlayOptions{Bounds: displayBounds(d), Activate: true, Excluded: true, Opaque: hasSnap})
+		ps, err := a.openPickScreen(d, opts.snaps[d.Key()], opts.dimmed[d.Key()], false)
 		if err != nil {
 			for _, ps := range p.screens {
 				ps.s.close()
@@ -154,18 +158,47 @@ func (a *App) pickRegionWith(what pickPurpose, opts pickOptions, done func(d cap
 				chosen = focus
 			}
 			done(chosen, image.Rectangle{}, true)
-			return
-		}
-		ps := pickScreen{s: s, d: d}
-		if opts.snaps != nil {
-			ps.snap = opts.snaps[key]
-		}
-		if opts.dimmed != nil {
-			ps.dimmed = opts.dimmed[key]
+			return nil
 		}
 		p.screens = append(p.screens, ps)
 	}
 	sc.pick = p
+	return p
+}
+
+// snapOf is the frozen picture the picker shows of a display, or nil.
+func (p *regionPick) snapOf(d capture.Display) *image.RGBA {
+	if p != nil {
+		for _, ps := range p.screens {
+			if ps.d.Key() == d.Key() {
+				return ps.snap
+			}
+		}
+	}
+	return nil
+}
+
+// openPickScreen opens the picker's window over one display; snap and dimmed are nil for the screen as it goes on. One
+// that waits leaves the keyboard to the window that has it until it is pressed.
+func (a *App) openPickScreen(d capture.Display, snap, dimmed *image.RGBA, waits bool) (pickScreen, error) {
+	s, err := a.openSurface(OverlayOptions{Bounds: displayBounds(d), Activate: true, Waits: waits, Excluded: true, Opaque: snap != nil})
+	return pickScreen{s: s, d: d, snap: snap, dimmed: dimmed}, err
+}
+
+// addPickScreen has the picker p cover one more display, unless it is done by now. A region already being dragged goes
+// on as it was.
+func (a *App) addPickScreen(p *regionPick, d capture.Display, snap, dimmed *image.RGBA) {
+	if p == nil || a.over.pick != p {
+		return
+	}
+	ps, err := a.openPickScreen(d, snap, dimmed, true)
+	if err != nil {
+		a.logError("screenshot", "opening the picker over another display failed", err)
+		return
+	}
+	// The last is the one with the keyboard (pointerScreen, and closed last to give it back), so this goes before it.
+	p.screens = slices.Insert(p.screens, 0, ps)
+	p.on++
 }
 
 func (a *App) pickTick(p *regionPick) {
@@ -1188,32 +1221,4 @@ func dimSnapshot(src *image.RGBA) *image.RGBA {
 	}
 	wg.Wait()
 	return dst
-}
-
-// dimSnapshots pre-bakes darkened copies for every display snapshot in parallel.
-func dimSnapshots(snaps map[string]*image.RGBA) map[string]*image.RGBA {
-	if len(snaps) == 0 {
-		return nil
-	}
-	out := make(map[string]*image.RGBA, len(snaps))
-	if len(snaps) == 1 {
-		for k, img := range snaps {
-			out[k] = dimSnapshot(img)
-		}
-		return out
-	}
-	var mu sync.Mutex
-	var wg sync.WaitGroup
-	for k, img := range snaps {
-		wg.Add(1)
-		go func(key string, src *image.RGBA) {
-			defer wg.Done()
-			d := dimSnapshot(src)
-			mu.Lock()
-			out[key] = d
-			mu.Unlock()
-		}(k, img)
-	}
-	wg.Wait()
-	return out
 }

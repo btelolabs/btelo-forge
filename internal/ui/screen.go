@@ -13,6 +13,7 @@ import (
 type OverlayOptions struct {
 	Bounds       image.Rectangle // on the desktop, in physical pixels
 	Activate     bool            // takes the keyboard
+	Waits        bool            // with Activate: only when pressed, leaving it where it is until then
 	ClickThrough bool            // the mouse goes through to the windows below
 	Excluded     bool            // left out of screen recordings and screenshots
 	Opaque       bool            // 100% opaque surface (lets Windows skip WS_EX_LAYERED / DWM alpha compositing)

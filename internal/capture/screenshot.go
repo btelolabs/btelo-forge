@@ -3,6 +3,7 @@ package capture
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"image"
 	"image/draw"
@@ -58,28 +59,24 @@ func GrabScreenshot(ctx context.Context, d Display, region image.Rectangle, curs
 	return out, nil
 }
 
-// GrabDisplays captures every display in displays as close to simultaneously as possible (typically before any picker
-// overlay opens so popups, menus, dropdowns, and hover states stay frozen), returning one *image.RGBA per display.
-func GrabDisplays(ctx context.Context, displays []Display, cursor, flush bool) ([]*image.RGBA, error) {
+// GrabDisplays captures every display, all at the same moment where the system can, before any picker opens over
+// them, so popups, menus and hover states stay as they are. It hands each to got as soon as it is ready, in the order
+// of displays, from the calling goroutine: its picture and, where making it comes free (Windows), the darkened copy a
+// picker shows, or why there is none.
+func GrabDisplays(ctx context.Context, displays []Display, cursor, flush bool, got func(i int, snap, dimmed *image.RGBA, err error)) error {
 	if !Supported() {
-		return nil, ErrUnsupported
+		return ErrUnsupported
 	}
 	if len(displays) == 0 {
-		return nil, ErrNoDisplay
+		return ErrNoDisplay
 	}
-	return grabDisplays(ctx, displays, cursor, flush)
-}
-
-// GrabDisplaysWithDimmed captures every display and, where supported (Windows), produces the darkened backdrop copy
-// in the same single pass over the captured pixels. Platforms without fused dimming return nil for the second slice.
-func GrabDisplaysWithDimmed(ctx context.Context, displays []Display, cursor, flush bool) (snaps, dimmed []*image.RGBA, err error) {
-	if !Supported() {
-		return nil, nil, ErrUnsupported
+	for _, d := range displays {
+		if d.Width <= 0 || d.Height <= 0 {
+			return errors.New("empty display bounds")
+		}
 	}
-	if len(displays) == 0 {
-		return nil, nil, ErrNoDisplay
-	}
-	return grabDisplaysWithDim(ctx, displays, cursor, flush)
+	grabEach(ctx, displays, cursor, flush, got)
+	return nil
 }
 
 // CropDisplay extracts region (empty for the whole display) from a frozen display snapshot, rounding sides down to

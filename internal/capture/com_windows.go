@@ -26,7 +26,7 @@ type guid struct {
 }
 
 // object is a COM interface pointer: its first word points at the method table.
-type object struct{ vtbl *[32]uintptr }
+type object struct{ vtbl *[64]uintptr }
 
 // call invokes method i of o, whose first argument is o itself, and returns the HRESULT. A pointer passed as an
 // argument must be converted to uintptr in the call itself, so that what it points at is kept in place until the

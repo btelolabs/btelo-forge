@@ -96,7 +96,7 @@ func TestRecordArgs(t *testing.T) {
 		"-init_hw_device d3d11va=grab:1 -filter_hw_device grab",
 		"-f f32le -ar 48000 -ac 2 -i tcp://127.0.0.1:9",
 		"ddagrab=output_idx=2:framerate=120:draw_mouse=1,settb=1/1000000,setpts='PTS-STARTPTS+if(eq(N,0),st(0,RTCTIME-123),ld(0))',fps=fps=60:round=near[v]",
-		"-map [v] -map 0:a -c:a flac", "-c:v h264_nvenc", "-tune ll", "-bf 0", "-rc-lookahead 0", "-g 120", "-f matroska out.mkv",
+		"-map [v] -map 0:a -af asetpts=PTS+0.142667/TB -bsf:a setts=ts=TS-0.142667/TB -c:a flac -frame_size 1024", "-c:v h264_nvenc", "-tune ll", "-bf 0", "-rc-lookahead 0", "-g 120", "-f matroska out.mkv",
 	} {
 		if !strings.Contains(hw, want) {
 			t.Errorf("hardware command lacks %q:\n%s", want, hw)

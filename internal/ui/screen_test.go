@@ -17,6 +17,19 @@ import (
 	"github.com/btelolabs/btelo-forge/internal/paint"
 )
 
+// pickerUnderPointer waits for a screenshot's picker over the display the pointer is on; the others open after it.
+func pickerUnderPointer(t *testing.T, x *harness) *fakeOverlay {
+	t.Helper()
+	x.pump(10*time.Second, func() bool { return x.a.over.pick != nil })
+	for _, o := range x.h.open() {
+		if x.h.pointer.In(o.bounds) {
+			return o
+		}
+	}
+	t.Fatal("the screenshot hotkey did not open the picker under the pointer")
+	return nil
+}
+
 // overlayHarness is a recording harness whose window can open overlays.
 func overlayHarness(t *testing.T) *harness {
 	t.Helper()
@@ -180,14 +193,9 @@ func TestPickerSaysWhatItIsFor(t *testing.T) {
 
 func TestScreenshotOfARegion(t *testing.T) {
 	x := overlayHarness(t)
-	a, h := x.a, x.h
+	a := x.a
 	a.Tick(Input{Hotkeys: []int{hotkeyScreenshotFile}})
-	x.pump(10*time.Second, func() bool { return len(h.open()) > 0 })
-	open := h.open()
-	if len(open) == 0 {
-		t.Fatal("the screenshot hotkey did not open the picker")
-	}
-	o := open[len(open)-1]
+	o := pickerUnderPointer(t, x)
 	o.drag(40, 30, 40+321, 30+201)
 	x.pump(30*time.Second, func() bool { return o.closed && !a.rec.shooting })
 	x.pump(30*time.Second, func() bool { return !a.rec.shooting })
@@ -940,14 +948,9 @@ func TestRecordingARegionWithTheToolbar(t *testing.T) {
 // shootWithNotice takes a screenshot of a region with the hotkey for target and returns the notice that says so.
 func shootWithNotice(t *testing.T, x *harness, hotkey int) *shotNotice {
 	t.Helper()
-	a, h := x.a, x.h
+	a := x.a
 	a.Tick(Input{Hotkeys: []int{hotkey}})
-	x.pump(10*time.Second, func() bool { return len(h.open()) > 0 })
-	open := h.open()
-	if len(open) == 0 {
-		t.Fatal("the screenshot hotkey did not open the picker")
-	}
-	o := open[len(open)-1]
+	o := pickerUnderPointer(t, x)
 	o.drag(40, 30, 40+321, 30+201)
 	x.pump(30*time.Second, func() bool { return o.closed && !a.rec.shooting && a.over.notice != nil })
 	n := a.over.notice

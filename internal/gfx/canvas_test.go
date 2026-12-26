@@ -1,12 +1,15 @@
 package gfx
 
 import (
+	"bytes"
 	"image"
 	"image/color"
 	"math"
 	"math/rand/v2"
 	"strings"
 	"testing"
+
+	"golang.org/x/image/draw"
 )
 
 // referenceRound is the plain per-pixel signed-distance rounded rectangle roundShape must reproduce.
@@ -70,6 +73,33 @@ func TestScalerReusesItsResult(t *testing.T) {
 	}
 	if d := s.Scaled(src, 30, 15); d == src || d.Rect.Dx() != 30 {
 		t.Fatal("new size must not write into the source")
+	}
+}
+
+// A picture resized in bands is the one resized whole, to the byte, larger and smaller.
+func TestScalingInBandsLeavesNoSeam(t *testing.T) {
+	src := image.NewRGBA(image.Rect(0, 0, 431, 377))
+	for i := range src.Pix {
+		src.Pix[i] = byte(i*7 + i>>9)
+		if i%4 == 3 {
+			src.Pix[i] = 255
+		}
+	}
+	for _, size := range []image.Point{{613, 1001}, {211, 200}} {
+		got, want := image.NewRGBA(image.Rectangle{Max: size}), image.NewRGBA(image.Rectangle{Max: size})
+		scaleBands(got, src)
+		draw.ApproxBiLinear.Scale(want, want.Rect, src, src.Rect, draw.Src, nil)
+		if !bytes.Equal(got.Pix, want.Pix) {
+			t.Errorf("%v: the bands differ from the whole", size)
+		}
+	}
+}
+
+func BenchmarkScaler(b *testing.B) {
+	src := image.NewRGBA(image.Rect(0, 0, 2560, 1070))
+	dst := image.NewRGBA(image.Rect(0, 0, 3196, 1336))
+	for b.Loop() {
+		scaleBands(dst, src)
 	}
 }
 

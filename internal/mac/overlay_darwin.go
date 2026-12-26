@@ -17,6 +17,7 @@ import (
 type OverlayOptions struct {
 	Bounds       image.Rectangle // on the desktop, in physical pixels (shared coordinate contract with capture.Display)
 	Activate     bool            // takes the keyboard, as picking a region does; otherwise never takes focus
+	Waits        bool            // with Activate: takes it only when pressed, and is shown without it
 	ClickThrough bool            // mouse goes through to windows below
 	Excluded     bool            // left out of screen recordings and screenshots (NSWindowSharingNone)
 }
@@ -67,9 +68,12 @@ func OpenOverlay(o OverlayOptions) (*Overlay, error) {
 	id := overlayNextID
 	overlayMu.Unlock()
 
-	var act, ct, ex C.int
+	var act, wait, ct, ex C.int
 	if o.Activate {
 		act = 1
+	}
+	if o.Waits {
+		wait = 1
 	}
 	if o.ClickThrough {
 		ct = 1
@@ -77,7 +81,7 @@ func OpenOverlay(o OverlayOptions) (*Overlay, error) {
 	if o.Excluded {
 		ex = 1
 	}
-	h := C.forge_overlay_open(C.int(id), C.int(o.Bounds.Min.X), C.int(o.Bounds.Min.Y), C.int(o.Bounds.Dx()), C.int(o.Bounds.Dy()), act, ct, ex)
+	h := C.forge_overlay_open(C.int(id), C.int(o.Bounds.Min.X), C.int(o.Bounds.Min.Y), C.int(o.Bounds.Dx()), C.int(o.Bounds.Dy()), act, wait, ct, ex)
 	if h == nil {
 		return nil, errors.New("overlay: could not create panel")
 	}

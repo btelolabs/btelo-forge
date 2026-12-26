@@ -32,7 +32,8 @@ type frameKey struct {
 	size image.Point
 }
 
-// maxPreviewWidth caps the decoded preview; ffmpeg scales to the displayed size so frames are copied, not resampled.
+// maxPreviewWidth caps the edit's decoded preview, whose filter graph costs more with every pixel; a wider one is
+// resampled to fit. The player has no graph and no cap: ffmpeg scales to the size shown, so pictures are only copied.
 const maxPreviewWidth = 2560
 
 func (a *App) requestFrame() {
@@ -52,9 +53,9 @@ func (a *App) canvasRect(r gfx.Rect) gfx.Rect {
 	return fitRect(r, float32(a.p.Canvas.Width), float32(a.p.Canvas.Height))
 }
 
-// evenSize is the even-sized picture the decoders produce for a rectangle.
-func evenSize(r gfx.Rect) image.Point {
-	w := min(math.Round(float64(r.W)), maxPreviewWidth)
+// evenSize is the even-sized picture the decoders produce for a rectangle, at most maxW wide.
+func evenSize(r gfx.Rect, maxW float64) image.Point {
+	w := min(math.Round(float64(r.W)), maxW)
 	h := w * float64(r.H) / float64(r.W)
 	return image.Pt(max(2, int(w/2)*2), max(2, int(h/2)*2))
 }
@@ -69,7 +70,7 @@ func (a *App) wantedFrame(v gfx.Rect) (frameKey, bool) {
 	fit := fitRect(v, float32(src.Width), float32(src.Height))
 	half := 0.5 / max(src.FPS, 1)
 	at = math.Min(at, src.Duration-1/max(src.FPS, 1))
-	return frameKey{path: src.Path, at: math.Round(math.Max(at, 0)/half) * half, size: evenSize(fit)}, true
+	return frameKey{path: src.Path, at: math.Round(math.Max(at, 0)/half) * half, size: evenSize(fit, maxPreviewWidth)}, true
 }
 
 func (a *App) fetchFrame(v gfx.Rect) {
@@ -150,7 +151,7 @@ func (a *App) drawPreview(r gfx.Rect) {
 func (a *App) drawPicture(r gfx.Rect, inset float32, edit bool) {
 	u := &a.u
 	v := a.canvasRect(r.Inset(inset))
-	a.shown.canvas = evenSize(v)
+	a.shown.canvas = evenSize(v, maxPreviewWidth)
 	a.fetchFrame(v)
 	u.c.Fill(v, colBlack)
 	if img := a.shown.img; img != nil {

@@ -1,13 +1,17 @@
 package win
 
 import (
+	"context"
 	"image"
+	"image/color"
 	"os"
 	"sync"
 	"syscall"
 	"testing"
 	"time"
 	"unsafe"
+
+	"github.com/btelolabs/btelo-forge/internal/capture"
 )
 
 var (
@@ -365,5 +369,88 @@ func TestOverlayInputGoesOnce(t *testing.T) {
 	}
 	if in = o.TakeInput(); len(in.Keys)+len(in.Up)+len(in.Typed) != 0 {
 		t.Errorf("taken twice: keys %v, let go %v, typed %q", in.Keys, in.Up, string(in.Typed))
+	}
+}
+
+// TestAnotherDisplaysPickerWaitsForAPress opens the two windows of a screenshot's picker as the app does: the one with
+// the keyboard, then one that joins and must leave the keyboard there until it is pressed. Marked to be left out of
+// captures, neither shows in a screenshot. It shows windows, so it runs only when FORGE_OVERLAY_TEST is set.
+func TestAnotherDisplaysPickerWaitsForAPress(t *testing.T) {
+	if os.Getenv("FORGE_OVERLAY_TEST") == "" {
+		t.Skip("set FORGE_OVERLAY_TEST to let the test show windows")
+	}
+	EnableDPI()
+	main, err := Open("overlay test", 200, 120, Foreground)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer main.Close()
+	open := func(o OverlayOptions) *Window {
+		w, err := OpenOverlay(o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { w.Close() })
+		pix := make([]byte, o.Bounds.Dx()*o.Bounds.Dy()*4)
+		for i := range pix {
+			pix[i] = [4]byte{255, 0, 255, 255}[i%4]
+		}
+		if err := w.PresentLayered(pix, o.Bounds.Dx(), o.Bounds.Dy(), image.Rectangle{}); err != nil {
+			t.Fatal(err)
+		}
+		pump(main, 150*time.Millisecond)
+		return w
+	}
+	front := func() uintptr { h, _, _ := getForeground.Call(); return h }
+	first := open(OverlayOptions{Bounds: image.Rect(100, 100, 300, 250), Activate: true, Excluded: true, Opaque: true})
+	if front() != first.Handle {
+		t.Fatal("the first window does not have the keyboard")
+	}
+	joined := open(OverlayOptions{Bounds: image.Rect(320, 100, 520, 250), Activate: true, Waits: true, Excluded: true, Opaque: true})
+	if front() != first.Handle {
+		t.Error("the window that joined took the keyboard")
+	}
+	if visible, _, _ := user32.NewProc("IsWindowVisible").Call(joined.Handle); visible == 0 {
+		t.Error("the window that joined does not show")
+	}
+	const wmMouseActivate, maNoActivate = 0x0021, 3
+	if r, _, _ := user32.NewProc("SendMessageW").Call(joined.Handle, wmMouseActivate, main.Handle, 1); r == maNoActivate {
+		t.Error("pressing the window that joined would not give it the keyboard")
+	}
+
+	displays, err := capture.Displays()
+	if err != nil {
+		t.Fatal(err)
+	}
+	capture.WarmScreenshots()
+	magenta := func() (n int) {
+		err := capture.GrabDisplays(context.Background(), displays, false, true, func(i int, snap, _ *image.RGBA, err error) {
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, w := range []*Window{first, joined} {
+				c := w.Bounds().Min.Add(image.Pt(100, 75)).Sub(image.Pt(displays[i].X, displays[i].Y))
+				if c.In(snap.Rect) && snap.RGBAAt(c.X, c.Y) == (color.RGBA{255, 0, 255, 255}) {
+					n++
+				}
+			}
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	for range 5 {
+		if n := magenta(); n != 0 {
+			t.Errorf("%d windows left out of captures are in a screenshot", n)
+		}
+		// Marked and unmarked right before the screenshot, as the app does with its own window.
+		first.ExcludeFromCapture(false)
+		joined.ExcludeFromCapture(false)
+		if n := magenta(); n != 2 {
+			t.Errorf("%d of 2 windows are in a screenshot that is to have them", n)
+		}
+		first.ExcludeFromCapture(true)
+		joined.ExcludeFromCapture(true)
 	}
 }

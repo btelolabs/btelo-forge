@@ -34,13 +34,10 @@ func grabScreen(d Display, area image.Rectangle, cursor, flush bool) (*image.RGB
 	return nil, ErrUnsupported
 }
 
-func grabDisplays(context.Context, []Display, bool, bool) ([]*image.RGBA, error) {
-	return nil, ErrUnsupported
-}
+func grabEach(context.Context, []Display, bool, bool, func(int, *image.RGBA, *image.RGBA, error)) {}
 
-func grabDisplaysWithDim(context.Context, []Display, bool, bool) ([]*image.RGBA, []*image.RGBA, error) {
-	return nil, nil, ErrUnsupported
-}
+// WarmScreenshots has nothing to get ready here.
+func WarmScreenshots() {}
 
 func platformEncoders() []Encoder {
 	return []Encoder{{"libx264"}}

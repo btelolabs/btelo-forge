@@ -1378,7 +1378,7 @@ static NSRunningApplication *takePreviousAppToRestore(void) {
 }
 @end
 
-void *forge_overlay_open(int id, int x, int y, int width, int height, int activate, int clickThrough, int excluded) {
+void *forge_overlay_open(int id, int x, int y, int width, int height, int activate, int waits, int clickThrough, int excluded) {
 	@autoreleasepool {
 		[NSApplication sharedApplication];
 		NSRect frame = desktopPixelsToCocoaRect(x, y, width, height);
@@ -1420,8 +1420,12 @@ void *forge_overlay_open(int id, int x, int y, int width, int height, int activa
 			h.countedActive = YES;
 			activeKeyOverlays++;
 			[panel makeFirstResponder:view];
-			[panel makeKeyAndOrderFront:nil];
-			activateForOverlay();
+			if (waits) {
+				[panel orderFrontRegardless]; // it becomes key when pressed
+			} else {
+				[panel makeKeyAndOrderFront:nil];
+				activateForOverlay();
+			}
 		} else {
 			[panel orderFrontRegardless];
 		}

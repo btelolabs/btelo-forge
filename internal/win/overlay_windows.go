@@ -101,6 +101,7 @@ const Cross Cursor = 32515
 type OverlayOptions struct {
 	Bounds       image.Rectangle // on the desktop, in physical pixels
 	Activate     bool            // takes the keyboard, as picking a region does; otherwise it never takes focus
+	Waits        bool            // with Activate: takes it only when pressed, and is shown without it
 	ClickThrough bool            // the mouse goes through to the windows below
 	Excluded     bool            // left out of screen recordings and screenshots
 	Opaque       bool            // 100% opaque surface presented via GDI BitBlt instead of WS_EX_LAYERED
@@ -118,6 +119,7 @@ type overlayState struct {
 	clickThru     bool
 	forwardClose  bool // a request to close goes to the main window
 	activated     bool // opened with Activate: true
+	waits         bool // opened with Waits: true
 	keyboard      bool // it takes the keyboard (TakeKeyboard)
 	countedActive bool // counted in activeKeyOverlays
 }
@@ -158,7 +160,7 @@ func OpenOverlay(o OverlayOptions) (*Window, error) {
 		return nil, fmt.Errorf("CreateWindowExW: %w", e)
 	}
 	w := &Window{Handle: hwnd, cursor: Arrow, overlay: &overlayState{
-		bounds: b, opaque: o.Opaque, clickThru: o.ClickThrough, forwardClose: !o.Activate, activated: o.Activate, countedActive: o.Activate,
+		bounds: b, opaque: o.Opaque, clickThru: o.ClickThrough, forwardClose: !o.Activate, activated: o.Activate, waits: o.Waits, countedActive: o.Activate,
 	}}
 	windows.Store(hwnd, w)
 	// Without an IME keys come as themselves, as the brush keys over a drawing need, until TextInput asks for it.
@@ -181,7 +183,7 @@ func OpenOverlay(o OverlayOptions) (*Window, error) {
 	// Layered windows stay invisible until their first UpdateLayeredWindowIndirect; opaque windows wait to call
 	// ShowWindow until their first Present fills memDC so there is never an unpainted flash.
 	if !o.Opaque {
-		if o.Activate {
+		if o.Activate && !o.Waits {
 			const show = 5
 			showWindow.Call(hwnd, show)
 			forceForeground(hwnd)
@@ -250,7 +252,7 @@ func (w *Window) PresentLayeredRects(rgba []byte, width, height int, rects []ima
 	if o.opaque {
 		if !o.shown {
 			o.shown = true
-			if o.activated {
+			if o.activated && !o.waits {
 				const show = 5
 				showWindow.Call(w.Handle, show)
 				forceForeground(w.Handle)

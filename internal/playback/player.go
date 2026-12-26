@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/btelolabs/btelo-forge/internal/media"
+	"github.com/btelolabs/btelo-forge/internal/proc"
 	"github.com/btelolabs/btelo-forge/internal/project"
 	"github.com/btelolabs/btelo-forge/internal/wave"
 )
@@ -201,6 +202,11 @@ func (pl *Player) fail(err error) {
 	pl.wake()
 }
 
+// lateShown is how often a picture is still shown while the decoder is behind the clock, on a busy computer or with a
+// video too heavy for it. Late pictures are left out so that it catches up, but leaving out all of them would freeze
+// the screen for as long as it is late.
+const lateShown = 100 * time.Millisecond
+
 func (pl *Player) decode(ctx context.Context, src source, s *session, w, h int) error {
 	args, err := src.video(s.from, s.to, w, h)
 	if err != nil {
@@ -212,13 +218,12 @@ func (pl *Player) decode(ctx context.Context, src source, s *session, w, h int) 
 	if err != nil {
 		return err
 	}
-	stdout, err := cmd.StdoutPipe()
+	proc.Prompt(cmd)
+	stdout, err := proc.StartPiped(cmd)
 	if err != nil {
 		return err
 	}
-	if err := cmd.Start(); err != nil {
-		return err
-	}
+	defer stdout.Close()
 	defer cmd.Wait()
 	defer stop() // runs before Wait: an early return must not leave ffmpeg blocked on a full pipe
 	r := bufio.NewReaderSize(stdout, w*h*4)
@@ -233,6 +238,7 @@ func (pl *Player) decode(ctx context.Context, src source, s *session, w, h int) 
 	}
 	defer start()
 	var reuse *image.RGBA
+	var sent time.Time
 	for k := 0; ; k++ {
 		img := reuse
 		if img == nil {
@@ -248,18 +254,20 @@ func (pl *Player) decode(ctx context.Context, src source, s *session, w, h int) 
 			case <-ctx.Done():
 				return nil
 			}
+			sent = time.Now()
 			start()
 			pl.wake()
 			continue
 		}
 		t := s.from + float64(k)/s.rate*s.speed
-		if now, ok := pl.Position(); ok && t < now-2*s.speed/s.rate {
+		if now, ok := pl.Position(); ok && t < now-2*s.speed/s.rate && time.Since(sent) < lateShown {
 			reuse = img // dropped before leaving decode: reuse buffer without reallocating
 			continue
 		}
 		reuse = nil
 		select {
 		case s.frames <- Frame{Image: img, T: t}:
+			sent = time.Now()
 			// The UI is told only when this picture may be the one it waits for; ones decoded ahead it finds by Due.
 			if len(s.frames) <= 1 {
 				pl.wake()
@@ -281,6 +289,7 @@ func (pl *Player) sound(ctx context.Context, src source, s *session) error {
 	if err != nil {
 		return err
 	}
+	proc.Prompt(cmd)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return err

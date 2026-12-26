@@ -27,18 +27,12 @@ func openWindow(title string, width, height int, background bool) (window, error
 	return winWindow{w}, nil
 }
 
-func (h winWindow) Poll() bool                { return h.w.Poll() }
-func (h winWindow) Size() (int, int)          { return h.w.Size() }
-func (h winWindow) Scale() float32            { return h.w.Scale() }
-func (h winWindow) Close()                    { h.w.Close() }
-func (h winWindow) SetRefresh(refresh func()) { h.w.Refresh = refresh }
-func (h winWindow) Wait(timeout time.Duration) {
-	if timeout < 0 {
-		h.w.Wait(win.Forever)
-		return
-	}
-	h.w.Wait(uint32(max(timeout/time.Millisecond, 1)))
-}
+func (h winWindow) Poll() bool                 { return h.w.Poll() }
+func (h winWindow) Size() (int, int)           { return h.w.Size() }
+func (h winWindow) Scale() float32             { return h.w.Scale() }
+func (h winWindow) Close()                     { h.w.Close() }
+func (h winWindow) SetRefresh(refresh func())  { h.w.Refresh = refresh }
+func (h winWindow) Wait(timeout time.Duration) { h.w.Wait(timeout) }
 func (h winWindow) Present(rgba []byte, width, height int) error {
 	return h.w.Present(rgba, width, height)
 }
@@ -122,7 +116,7 @@ func alert(text string) {
 
 // OpenOverlay opens a window over the screen: the region picker, the drawing on the screen or the floating toolbar.
 func (h winWindow) OpenOverlay(o ui.OverlayOptions) (ui.Overlay, error) {
-	w, err := win.OpenOverlay(win.OverlayOptions{Bounds: o.Bounds, Activate: o.Activate, ClickThrough: o.ClickThrough, Excluded: o.Excluded, Opaque: o.Opaque})
+	w, err := win.OpenOverlay(win.OverlayOptions{Bounds: o.Bounds, Activate: o.Activate, Waits: o.Waits, ClickThrough: o.ClickThrough, Excluded: o.Excluded, Opaque: o.Opaque})
 	if err != nil {
 		return nil, err
 	}
